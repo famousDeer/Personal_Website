@@ -55,13 +55,15 @@ def status(user, settings_row=None):
 def request(api_key, path, params=None):
     if not settings.HEVY_ENABLED:
         raise HevyError('Pobieranie z Hevy jest wyłączone (HEVY_ENABLED).')
+    if not api_key or not all('!' <= char <= '~' for char in api_key):
+        raise HevyError('Klucz API Hevy zawiera nieprawidłowe znaki. Skopiuj go ponownie z ustawień Hevy.')
     url = f'{API_URL}{path}'
     if params:
         url += '?' + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={
         'api-key': api_key,
         'Accept': 'application/json',
-        'User-Agent': 'Website-Finance (domowa strona aktywności)',
+        'User-Agent': 'Website-Finance',
     })
     try:
         with urllib.request.urlopen(req, timeout=settings.HEVY_TIMEOUT) as response:
@@ -74,7 +76,7 @@ def request(api_key, path, params=None):
         raise HevyError(f'Hevy odpowiedział błędem {exc.code}.') from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise HevyError(f'Brak połączenia z Hevy ({exc}).') from exc
-    except ValueError as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise HevyError('Hevy zwrócił nieczytelną odpowiedź.') from exc
 
 

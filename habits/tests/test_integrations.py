@@ -1,5 +1,6 @@
 """Garmin (szczegóły, okrążenia, trasy, zdrowie, logowanie ze strony), Hevy (API, CSV)
 i łączenie sesji siłowni z obu źródeł. Sieć zawsze podmieniona."""
+import http.client
 import tempfile
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -7,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from io import StringIO
+from io import BytesIO, StringIO
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
@@ -421,6 +422,24 @@ class HevyTests(TestCase):
             with self.assertRaises(hevy.HevyError):
                 hevy.sync_user(self.user)
         self.assertIn('klucza', ActivitySettings.objects.get(user=self.user).hevy_error)
+
+    def test_check_key_headers_can_be_sent_by_http_client(self):
+        def open_request(req, timeout):
+            conn = http.client.HTTPConnection('api.hevyapp.com')
+            conn.putrequest('GET', req.selector)
+            for name, value in req.header_items():
+                conn.putheader(name, value)
+            self.assertEqual(req.get_header('Api-key'), 'test-key')
+            return BytesIO(b'{"id": "test-user"}')
+
+        with mock.patch.object(hevy.urllib.request, 'urlopen', side_effect=open_request):
+            hevy.check_key('test-key')
+
+    def test_malformed_key_is_rejected_before_request(self):
+        with mock.patch.object(hevy.urllib.request, 'urlopen') as open_request:
+            with self.assertRaisesMessage(hevy.HevyError, 'nieprawidłowe znaki'):
+                hevy.check_key('test-key\u200b')
+            open_request.assert_not_called()
 
     def test_request_maps_http_errors(self):
         error = hevy.urllib.error.HTTPError('u', 401, 'Unauthorized', {}, None)
