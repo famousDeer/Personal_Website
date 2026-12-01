@@ -21,7 +21,7 @@ from .models import (
     PantryMovement, PantryProduct, ProductGroup, Receipt, ReceiptAlias, ReceiptLine, ReceiptStore,
     ShoppingList, ShoppingListItem,
 )
-from .services.receipt_matching import name_score
+from .services.receipt_matching import name_score, store_purchase_counts
 from .services.receipt_parser import normalize_text, parse_receipt, price_per_base_unit
 from .services.receipts import (
     ACTION_ADD, ACTION_IGNORE, LineDecision, apply_ocr_text, confirm_receipt,
@@ -202,6 +202,77 @@ class ReceiptFlowTests(TestCase):
         self.assertEqual(
             second.lines.get(name='Chleb pszenno-zytni krojony 500g').match_status, ReceiptLine.MATCH_IGNORED,
         )
+
+    def test_store_frequency_breaks_brand_tie_and_orders_manual_choices(self):
+        other = PantryProduct.objects.create(created_by=self.user, name=self.milk.name, brand='Łaciate')
+        first = self._receipt()
+        line = first.lines.get(name__startswith='Mleko')
+        self.assertIsNone(line.product)
+        confirm_receipt(first, {line.pk: LineDecision(action=ACTION_ADD, target=other.label)}, self.user)
+
+        # Dwie pozycje na jednym paragonie to nadal jedne zakupy.
+        line.refresh_from_db()
+        line.pk = None
+        line.save()
+        self.assertEqual(store_purchase_counts(first.store), {('product', other.pk): 1})
+        draft = self._receipt(BIEDRONKA.replace('Mleko UHT 3,2% 1L', 'ML UHT 3,2%'))
+        suggested = draft.lines.get(name='ML UHT 3,2%')
+        self.assertEqual((suggested.product, suggested.match_status), (other, ReceiptLine.MATCH_UNKNOWN))
+        page = self.client.get(reverse('cooking:receipt-detail', args=[draft.uuid]))
+        self.assertEqual(page.context['names'][0], other.label)
+        lidl = self._receipt(LIDL.replace('Mleko 1,5% 1l', 'ML UHT 3,2%'))
+        self.assertIsNone(lidl.lines.get(name='ML UHT 3,2%').product)
+
+    def test_shop_abbreviations_can_suggest_same_product_without_copying_rules(self):
+        biedronka = self._receipt()
+        lidl = self._receipt(LIDL)
+        ReceiptAlias.objects.create(store=lidl.store, normalized_text='BIALY NAPOJ', product=self.milk, multiplier=6)
+        ReceiptAlias.objects.create(store=biedronka.store, normalized_text='ML KARTON', product=self.milk)
+        receipt = self._receipt(BIEDRONKA.replace('Mleko UHT 3,2% 1L', 'BIALY NAPOJ'))
+        line = receipt.lines.get(name='BIALY NAPOJ')
+        self.assertEqual((line.product, line.match_status), (self.milk, ReceiptLine.MATCH_UNKNOWN))
+        page = self.client.get(reverse('cooking:receipt-detail', args=[receipt.uuid]))
+        row = next(row for row in page.context['rows'] if row['line'] == line)
+        self.assertEqual(row['quantity'], 2)
+        ReceiptAlias.objects.create(store=biedronka.store, normalized_text='BIALY NAPOJ', product=self.yogurt)
+        local = self._receipt(receipt.ocr_text).lines.get(name='BIALY NAPOJ')
+        self.assertEqual((local.product, local.match_status), (self.yogurt, ReceiptLine.MATCH_AUTO))
+
+    def test_conflicting_other_store_aliases_require_selection(self):
+        for name, product in [('Sieć A', self.milk), ('Sieć B', self.yogurt)]:
+            ReceiptAlias.objects.create(
+                store=ReceiptStore.objects.create(name=name), normalized_text='BX SPECIAL', product=product,
+            )
+        receipt = self._receipt(BIEDRONKA.replace('Mleko UHT 3,2% 1L', 'BX SPECIAL'))
+        line = receipt.lines.get(name='BX SPECIAL')
+        self.assertEqual((line.product, line.match_status), (None, ReceiptLine.MATCH_UNKNOWN))
+
+    def test_store_alias_sets_review_quantity_even_with_household_alias(self):
+        receipt = self._receipt()
+        normalized = 'MLEKO UHT 3,2% 1L'
+        ReceiptAlias.objects.create(normalized_text=normalized, product=self.yogurt, multiplier=6)
+        ReceiptAlias.objects.create(store=receipt.store, normalized_text=normalized, product=self.milk, multiplier=2)
+        receipt = self._receipt()
+        page = self.client.get(reverse('cooking:receipt-detail', args=[receipt.uuid]))
+        row = next(row for row in page.context['rows'] if row['line'].normalized_text == normalized)
+        self.assertEqual((row['target'], row['quantity']), (self.milk.label, 4))
+
+    def test_similar_spellings_do_not_ignore_or_automatically_confirm_new_lines(self):
+        first = self._receipt()
+        ReceiptAlias.objects.create(store=first.store, normalized_text='MYSTERY KARTONIK', product=self.milk)
+        typo = BIEDRONKA.replace('Mleko UHT 3,2% 1L', 'MYSTERY KARTONlK')
+        line = self._receipt(typo).lines.get(name__startswith='MYSTERY')
+        self.assertEqual((line.product, line.match_status), (self.milk, ReceiptLine.MATCH_UNKNOWN))
+        ReceiptAlias.objects.filter(store=first.store, product=self.milk).update(ignore=True, product=None)
+        line = self._receipt(typo).lines.get(name__startswith='MYSTERY')
+        self.assertEqual((line.product, line.match_status), (None, ReceiptLine.MATCH_UNKNOWN))
+
+    def test_known_percentage_conflict_wins_over_store_popularity(self):
+        receipt = self._receipt()
+        line = receipt.lines.get(name__startswith='Mleko')
+        confirm_receipt(receipt, {line.pk: LineDecision(action=ACTION_ADD, target=self.milk.label)}, self.user)
+        fresh = self._receipt(BIEDRONKA.replace('Mleko UHT 3,2% 1L', 'Mleko UHT 2% 1L'))
+        self.assertIsNone(fresh.lines.get(name__startswith='Mleko').product)
 
     def test_same_day_scan_is_linked_not_added_twice(self):
         receipt = self._receipt()

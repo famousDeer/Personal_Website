@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db.models import Q
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
@@ -15,6 +16,7 @@ from .models import PantryProduct, ProductGroup, Receipt, ReceiptAlias, ReceiptL
 from .services.pantry_names import product_label
 from .services.pantry_quantities import parse_pantry_decimal
 from .services.polish import polish_count
+from .services.receipt_matching import store_purchase_counts
 from .services.receipt_ocr import ReceiptOcrError, compress_upload, is_pdf, pdf_pages
 from .services.receipt_parser import parse_receipt
 from .services.receipt_prices import chart_data, price_summaries, price_summary
@@ -77,29 +79,34 @@ class ReceiptListView(LoginRequiredMixin, View):
         return redirect('cooking:receipt-detail', receipt_uuid=receipt.uuid)
 
 
-def _datalist_names():
-    # Etykiety z firmą: „Masło (Łaciate)” wskazuje jeden produkt (resolve_target).
-    names = [product_label(name, brand) for name, brand in PantryProduct.objects.values_list('name', 'brand')]
-    names += list(ProductGroup.objects.order_by('name').values_list('name', flat=True))
-    return sorted(set(names), key=str.lower)
+def _datalist_names(store):
+    counts = store_purchase_counts(store)
+    names = {
+        product_label(name, brand): counts.get(('product', pk), 0)
+        for pk, name, brand in PantryProduct.objects.values_list('pk', 'name', 'brand')
+    }
+    for pk, name in ProductGroup.objects.values_list('pk', 'name'):
+        names[name] = max(names.get(name, 0), counts.get(('group', pk), 0))
+    return sorted(names, key=lambda name: (-names[name], name.casefold()))
 
 
 def _line_rows(receipt):
-    aliases = {}
-    for alias in ReceiptAlias.objects.filter(
-        normalized_text__in=[line.normalized_text for line in receipt.lines.all()],
-    ).order_by('store_id'):
-        if alias.store_id in (receipt.store_id, None):
-            aliases.setdefault(alias.normalized_text, alias)
-    rows = []
     lines = list(receipt.lines.select_related('product', 'group', 'movement'))
+    aliases = {
+        (alias.store_id, alias.normalized_text): alias
+        for alias in ReceiptAlias.objects.filter(
+            Q(store_id=receipt.store_id) | Q(store_id=None),
+            normalized_text__in=[line.normalized_text for line in lines],
+        )
+    }
+    rows = []
     # Kod zeskanowany na „Sprawdź”, który jest już w spiżarni, wskazuje produkt na sztywno.
     owners = {
         product.barcode: product
         for product in PantryProduct.objects.filter(barcode__in=[line.barcode for line in lines if line.barcode])
     }
     for line in lines:
-        alias = aliases.get(line.normalized_text)
+        alias = aliases.get((receipt.store_id, line.normalized_text)) or aliases.get((None, line.normalized_text))
         multiplier = alias.multiplier if alias and line.match_status == ReceiptLine.MATCH_AUTO else 1
         owner = owners.get(line.barcode) if line.barcode else None
         target = owner or line.group or line.product
@@ -148,7 +155,7 @@ class ReceiptDetailView(LoginRequiredMixin, View):
             'rows': rows,
             'counts': counts,
             'photos': [photo for photo in receipt.photos.all() if photo.image],
-            'names': _datalist_names() if receipt.status == Receipt.STATUS_REVIEW else [],
+            'names': _datalist_names(receipt.store) if receipt.status == Receipt.STATUS_REVIEW else [],
             'unpack_items': receipt_unpack_items(receipt) if receipt.status == Receipt.STATUS_DONE else [],
             'lines_total': receipt.lines_total,
             'ai_available': ai_available,

@@ -34,7 +34,7 @@ from .pantry_quantities import (
     validate_pantry_storage_quantity,
 )
 from .product_groups import restock_target
-from .receipt_matching import MatchContext, find_alias, suggest
+from .receipt_matching import MatchContext, suggest
 from .receipt_ocr import OCR_VARIANTS, ReceiptOcrError, read_text
 from .receipt_parser import fingerprint, is_nip_label, normalize_text, package_size, parse_receipt, price_per_base_unit
 from .receipt_barcodes import find_barcode_owner
@@ -218,7 +218,7 @@ def apply_ocr_text(receipt: Receipt, text: str, engine: str = 'text'):
         else:
             receipt.fingerprint = key
 
-    context = MatchContext(receipt.purchased_on)
+    context = MatchContext(receipt.purchased_on, store)
     for position, line in enumerate(parsed.lines, start=1):
         normalized = line.normalized
         record = ReceiptLine(
@@ -228,11 +228,11 @@ def apply_ocr_text(receipt: Receipt, text: str, engine: str = 'text'):
             discount_kind=line.discount_kind, discount_label=line.discount_label,
         )
         _set_unit_prices(record)
-        alias = find_alias(store, normalized)
+        alias = context.exact_alias(normalized)
         if alias and alias.ignore:
             record.match_status = ReceiptLine.MATCH_IGNORED
         elif alias and (alias.product_id or alias.group_id):
-            record.product, record.group = alias.product, alias.group
+            record.product_id, record.group_id = alias.product_id, alias.group_id
             # Skrót, pod którym skan pokazał już różne produkty, tylko proponuje.
             record.match_status = ReceiptLine.MATCH_UNKNOWN if alias.ambiguous else ReceiptLine.MATCH_AUTO
         else:
