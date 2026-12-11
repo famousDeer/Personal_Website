@@ -26,8 +26,11 @@ logger = logging.getLogger(__name__)
 
 API_URL = 'https://api.anthropic.com/v1/messages'
 API_VERSION = '2023-06-01'
-MAX_LONG_EDGE = 2576          # więcej model i tak zmniejsza
-MAX_OUTPUT_TOKENS = 4000
+MAX_LONG_EDGE = 2576
+TILE_OVERLAP = 96
+MAX_TILES_PER_PHOTO = 5       # maks. 4 zdjęcia = 20 obrazów w zapytaniu
+MAX_OUTPUT_TOKENS = 6000
+RETRY_OUTPUT_TOKENS = 10000
 
 PROMPT = """Przepisz ten polski paragon fiskalny (jedno lub kilka zdjęć tego samego paragonu) dokładnie w poniższym układzie. Nie dodawaj komentarzy ani formatowania Markdown.
 
@@ -38,14 +41,16 @@ nr wydr.: <numer paragonu, jeśli widać>
 PARAGON FISKALNY
 <nazwa towaru dokładnie jak na paragonie>   <ilość> x <cena jednostkowa> <wartość> <litera PTU>
 <opis rabatu dokładnie jak na paragonie>   -<kwota rabatu>
-SUMA PLN <kwota do zapłaty>
+SUMA PLN <suma towarów po rabatach, przed rozliczeniem kaucji>
 
 Zasady:
 - jedna pozycja w jednej linii; ilość z przecinkiem; towar ważony z dopiskiem kg, np. 0,754 kg x 5,99 4,52 C
 - kwoty z przecinkiem i dwoma miejscami po przecinku
 - rabat, kupon, „Taniej za 2” itp. w osobnej linii bezpośrednio pod pozycją, której dotyczy, kwota ze znakiem minus
-- pomiń linie PTU, sumy VAT, płatność, kody i reklamy
-- nieczytelny znak zastąp najbardziej prawdopodobnym tak, by wartości pozycji sumowały się do SUMA PLN"""
+- obrazy są w kolejności od góry do dołu; brzegi kolejnych fragmentów tego samego zdjęcia zachodzą na siebie. Przepisz wspólne wiersze tylko raz, ale zachowaj faktycznie powtórzone pozycje
+- pomiń linie PTU, sumy VAT, kaucje i ich zwroty, płatność, kody i reklamy
+- przepisz wydrukowaną sumę towarów. Jeżeli po niej występuje rozliczenie opakowań zwrotnych, nie używaj późniejszej kwoty płatności
+- przepisz widoczne wartości i nie zmieniaj ich, żeby dopasować sumę"""
 
 
 class ReceiptAiError(Exception):
@@ -56,9 +61,7 @@ def ai_enabled() -> bool:
     return bool(getattr(settings, 'RECEIPT_AI_ENABLED', False) and getattr(settings, 'ANTHROPIC_API_KEY', ''))
 
 
-def _encode(path) -> dict:
-    with Image.open(path) as source:
-        image = ImageOps.exif_transpose(source).convert('RGB')
+def _encode_image(image) -> dict:
     image.thumbnail((MAX_LONG_EDGE, MAX_LONG_EDGE))
     buffer = io.BytesIO()
     image.save(buffer, format='JPEG', quality=85)
@@ -69,16 +72,65 @@ def _encode(path) -> dict:
     }
 
 
+def _encode_photo(path):
+    with Image.open(path) as source:
+        image = ImageOps.exif_transpose(source).convert('RGB')
+    if image.height <= MAX_LONG_EDGE or image.height <= 3 * image.width:
+        yield _encode_image(image)
+        return
+
+    # Zachowaj czytelność długiego e-paragonu. Nakładka pozwala odczytać
+    # wiersze przecięte na granicy fragmentów.
+    step = MAX_LONG_EDGE - TILE_OVERLAP
+    image.thumbnail((MAX_LONG_EDGE, MAX_TILES_PER_PHOTO * step + TILE_OVERLAP))
+    for top in range(0, image.height - TILE_OVERLAP, step):
+        tile = image.crop((0, top, image.width, min(top + MAX_LONG_EDGE, image.height)))
+        yield _encode_image(tile)
+
+
 def call_claude(paths) -> tuple[str, dict]:
     """Wysyła zdjęcia do Claude API. Zwraca (tekst paragonu, zużycie tokenów)."""
     if not ai_enabled():
         raise ReceiptAiError('Odczyt przez AI jest wyłączony (RECEIPT_AI_ENABLED / ANTHROPIC_API_KEY).')
-    content = [_encode(path) for path in paths] + [{'type': 'text', 'text': PROMPT}]
-    body = json.dumps({
-        'model': settings.RECEIPT_AI_MODEL,
-        'max_tokens': MAX_OUTPUT_TOKENS,
+    content = [part for path in paths for part in _encode_photo(path)]
+    content.append({'type': 'text', 'text': PROMPT})
+    model = settings.RECEIPT_AI_MODEL
+    request_data = {
+        'model': model,
         'messages': [{'role': 'user', 'content': content}],
-    }).encode('utf-8')
+    }
+    if model == 'claude-haiku-5-5' or model.startswith('claude-haiku-5-5-'):
+        request_data['thinking'] = {'type': 'disabled'}
+    elif model == 'claude-sonnet-5-5' or model.startswith('claude-sonnet-5-5-'):
+        request_data['thinking'] = {'type': 'between_tools'}
+
+    usage = {}
+    for token_limit in (MAX_OUTPUT_TOKENS, RETRY_OUTPUT_TOKENS):
+        payload = _request_claude({**request_data, 'max_tokens': token_limit})
+        for key, value in (payload.get('usage') or {}).items():
+            if isinstance(value, int):
+                usage[key] = usage.get(key, 0) + value
+        stop_reason = payload.get('stop_reason')
+        text = '\n'.join(
+            block.get('text', '') for block in payload.get('content', [])
+            if block.get('type') == 'text'
+        ).strip()
+        if stop_reason == 'refusal':
+            raise ReceiptAiError('Claude API odmówiło odczytu paragonu.')
+        if stop_reason in ('max_tokens', 'model_context_window_exceeded') or not text:
+            logger.warning('Odczyt Claude niepełny: model=%s, stop=%s, limit=%s, tekst=%s',
+                           model, stop_reason, token_limit, bool(text))
+        else:
+            return text, usage
+        if stop_reason == 'model_context_window_exceeded':
+            break
+    if stop_reason in ('max_tokens', 'model_context_window_exceeded'):
+        raise ReceiptAiError('Claude API przerwało odczyt przed końcem paragonu (limit tokenów).')
+    raise ReceiptAiError('Claude API nie zwróciło tekstu paragonu mimo ponowienia odczytu.')
+
+
+def _request_claude(request_data) -> dict:
+    body = json.dumps(request_data).encode('utf-8')
     request = urllib.request.Request(API_URL, data=body, method='POST', headers={
         'x-api-key': settings.ANTHROPIC_API_KEY,
         'anthropic-version': API_VERSION,
@@ -86,7 +138,7 @@ def call_claude(paths) -> tuple[str, dict]:
     })
     try:
         with urllib.request.urlopen(request, timeout=settings.RECEIPT_AI_TIMEOUT) as response:
-            payload = json.loads(response.read().decode('utf-8'))
+            return json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as exc:
         detail = ''
         try:
@@ -101,7 +153,3 @@ def call_claude(paths) -> tuple[str, dict]:
         raise ReceiptAiError(f'Claude API odrzuciło zapytanie ({exc.code}).') from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise ReceiptAiError('Brak połączenia z Claude API - spróbuj za chwilę.') from exc
-    text = '\n'.join(block.get('text', '') for block in payload.get('content', []) if block.get('type') == 'text')
-    if not text.strip():
-        raise ReceiptAiError('Claude API nie zwróciło tekstu paragonu.')
-    return text.strip(), payload.get('usage', {})

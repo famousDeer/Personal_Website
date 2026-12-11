@@ -1,4 +1,5 @@
 """Paragony: parser, słownik domu i zatwierdzanie do spiżarni."""
+import base64
 import io
 import json
 import shutil
@@ -7,7 +8,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest import skipUnless
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -1122,8 +1123,74 @@ class ReceiptAiTests(TestCase):
         self.assertEqual(body['model'], 'claude-haiku-5-5')
         self.assertEqual(request.get_header('X-api-key'), 'test-key')
         self.assertEqual(body['messages'][0]['content'][0]['type'], 'image')
+        self.assertEqual(body['messages'][0]['content'][1]['type'], 'text')
+        self.assertEqual(body['thinking'], {'type': 'disabled'})
         self.assertEqual(text, ALDEK_AI)
         self.assertEqual(usage['input_tokens'], 4800)
+
+    def test_long_receipt_is_sent_in_overlapping_tiles_in_reading_order(self):
+        from .services import receipt_ai
+
+        # Proporcje długiego e-paragonu Lidla po kompresji uploadu.
+        image = Image.new('RGB', (924, 12000))
+        image.paste('red', (0, 0, 924, 1000))
+        image.paste('green', (0, 2480, 924, 2576))
+        image.paste('blue', (0, 11500, 924, 12000))
+        path = Path(self.media) / 'dlugi.png'
+        image.save(path)
+
+        tiles = [
+            Image.open(io.BytesIO(base64.b64decode(block['source']['data'])))
+            for block in receipt_ai._encode_photo(path)
+        ]
+        self.assertEqual([tile.size for tile in tiles], [(924, 2576)] * 4 + [(924, 2080)])
+        self.assertGreater(tiles[0].getpixel((400, 200))[0], 200)
+        self.assertGreater(tiles[0].getpixel((400, 2520))[1], 100)
+        self.assertGreater(tiles[1].getpixel((400, 40))[1], 100)
+        self.assertGreater(tiles[-1].getpixel((400, 1900))[2], 200)
+
+    def test_missing_or_truncated_text_is_retried_and_only_full_text_is_used(self):
+        from .services import receipt_ai
+
+        path = Path(self.media) / 'p.jpg'
+        Image.new('RGB', (400, 900), 'white').save(path)
+        for first in (
+            {'stop_reason': 'end_turn', 'content': [{'type': 'thinking'}]},
+            {'stop_reason': 'max_tokens', 'content': [{'type': 'text', 'text': 'Niepełny tekst'}]},
+        ):
+            with self.subTest(stop_reason=first['stop_reason']):
+                success = {
+                    'stop_reason': 'end_turn',
+                    'content': [{'type': 'text', 'text': ALDEK_AI}],
+                    'usage': {'output_tokens': 400},
+                }
+                first['usage'] = {'output_tokens': 50}
+                response = MagicMock()
+                response.__enter__.return_value.read.side_effect = [
+                    json.dumps(payload).encode() for payload in (first, success)
+                ]
+                with patch('urllib.request.urlopen', return_value=response) as urlopen:
+                    text, usage = receipt_ai.call_claude([path])
+
+                bodies = [json.loads(call.args[0].data) for call in urlopen.call_args_list]
+                self.assertEqual([body['max_tokens'] for body in bodies], [6000, 10000])
+                self.assertEqual(bodies[0]['messages'], bodies[1]['messages'])
+                self.assertEqual((text, usage['output_tokens']), (ALDEK_AI, 450))
+
+    def test_second_truncated_response_fails_instead_of_importing_partial_text(self):
+        from .services import receipt_ai
+
+        path = Path(self.media) / 'p.jpg'
+        Image.new('RGB', (400, 900), 'white').save(path)
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({
+            'stop_reason': 'max_tokens',
+            'content': [{'type': 'text', 'text': 'Niepełny tekst'}],
+        }).encode()
+        with patch('urllib.request.urlopen', return_value=response) as urlopen:
+            with self.assertRaisesMessage(receipt_ai.ReceiptAiError, 'limit tokenów'):
+                receipt_ai.call_claude([path])
+        self.assertEqual(urlopen.call_count, 2)
 
 
 class PricePerPieceTests(TestCase):
