@@ -1118,6 +1118,7 @@ class ReceiptAiTests(TestCase):
 
         with patch('urllib.request.urlopen', return_value=Response()) as urlopen:
             text, usage = receipt_ai.call_claude([path])
+        urlopen.assert_called_once()
         request = urlopen.call_args.args[0]
         body = json.loads(request.data)
         self.assertEqual(body['model'], 'claude-haiku-5-5')
@@ -1149,7 +1150,7 @@ class ReceiptAiTests(TestCase):
         self.assertGreater(tiles[1].getpixel((400, 40))[1], 100)
         self.assertGreater(tiles[-1].getpixel((400, 1900))[2], 200)
 
-    def test_missing_or_truncated_text_is_retried_and_only_full_text_is_used(self):
+    def test_sonnet_retries_missing_truncated_or_unbalanced_haiku_output(self):
         from .services import receipt_ai
 
         path = Path(self.media) / 'p.jpg'
@@ -1157,6 +1158,8 @@ class ReceiptAiTests(TestCase):
         for first in (
             {'stop_reason': 'end_turn', 'content': [{'type': 'thinking'}]},
             {'stop_reason': 'max_tokens', 'content': [{'type': 'text', 'text': 'Niepełny tekst'}]},
+            {'stop_reason': 'end_turn',
+             'content': [{'type': 'text', 'text': ALDEK_AI.replace('SUMA PLN 57,27', 'SUMA PLN 60,00')}]},
         ):
             with self.subTest(stop_reason=first['stop_reason']):
                 success = {
@@ -1173,9 +1176,30 @@ class ReceiptAiTests(TestCase):
                     text, usage = receipt_ai.call_claude([path])
 
                 bodies = [json.loads(call.args[0].data) for call in urlopen.call_args_list]
+                self.assertEqual([body['model'] for body in bodies], ['claude-haiku-5-5', 'claude-sonnet-5-5'])
+                self.assertEqual([body['thinking'] for body in bodies], [
+                    {'type': 'disabled'}, {'type': 'between_tools'},
+                ])
                 self.assertEqual([body['max_tokens'] for body in bodies], [6000, 10000])
                 self.assertEqual(bodies[0]['messages'], bodies[1]['messages'])
                 self.assertEqual((text, usage['output_tokens']), (ALDEK_AI, 450))
+
+    def test_unbalanced_or_failed_sonnet_preserves_reviewable_haiku_output(self):
+        from .services import receipt_ai
+
+        path = Path(self.media) / 'p.jpg'
+        Image.new('RGB', (400, 900), 'white').save(path)
+        primary_text = ALDEK_AI.replace('SUMA PLN 57,27', 'SUMA PLN 60,00')
+        primary = {'content': [{'type': 'text', 'text': primary_text}]}
+        for fallback in (
+            {'content': [{'type': 'text', 'text': ALDEK_AI.replace('SUMA PLN 57,27', 'SUMA PLN 61,00')}]},
+            receipt_ai.ReceiptAiError('Brak połączenia z Claude API.'),
+        ):
+            with self.subTest(fallback=fallback):
+                with patch.object(receipt_ai, '_request_claude', side_effect=[primary, fallback]) as api:
+                    text, _ = receipt_ai.call_claude([path])
+                self.assertEqual(text, primary_text)
+                self.assertEqual(api.call_count, 2)
 
     def test_second_truncated_response_fails_instead_of_importing_partial_text(self):
         from .services import receipt_ai

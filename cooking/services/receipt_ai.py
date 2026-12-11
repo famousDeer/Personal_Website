@@ -22,10 +22,14 @@ import urllib.request
 from django.conf import settings
 from PIL import Image, ImageOps
 
+from .receipt_parser import parse_receipt
+
 logger = logging.getLogger(__name__)
 
 API_URL = 'https://api.anthropic.com/v1/messages'
 API_VERSION = '2023-06-01'
+HAIKU_MODEL = 'claude-haiku-5-5'
+SONNET_MODEL = 'claude-sonnet-5-5'
 MAX_LONG_EDGE = 2576
 TILE_OVERLAP = 96
 MAX_TILES_PER_PHOTO = 5       # maks. 4 zdjęcia = 20 obrazów w zapytaniu
@@ -55,6 +59,10 @@ Zasady:
 
 class ReceiptAiError(Exception):
     pass
+
+
+class IncompleteReceiptAiError(ReceiptAiError):
+    """Claude odpowiedział, ale nie zwrócił pełnej transkrypcji."""
 
 
 def ai_enabled() -> bool:
@@ -89,44 +97,79 @@ def _encode_photo(path):
 
 
 def call_claude(paths) -> tuple[str, dict]:
-    """Wysyła zdjęcia do Claude API. Zwraca (tekst paragonu, zużycie tokenów)."""
+    """Czyta paragon w Claude i w razie potrzeby ponawia odczyt Sonnetem."""
     if not ai_enabled():
         raise ReceiptAiError('Odczyt przez AI jest wyłączony (RECEIPT_AI_ENABLED / ANTHROPIC_API_KEY).')
     content = [part for path in paths for part in _encode_photo(path)]
     content.append({'type': 'text', 'text': PROMPT})
     model = settings.RECEIPT_AI_MODEL
+    usage = {}
+
+    try:
+        primary_text = _transcribe(model, content, MAX_OUTPUT_TOKENS, usage)
+    except IncompleteReceiptAiError:
+        if not _is_model(model, HAIKU_MODEL):
+            return _transcribe(model, content, RETRY_OUTPUT_TOKENS, usage), usage
+        primary_text = ''
+        reason = 'brak pełnego tekstu'
+    else:
+        if not _is_model(model, HAIKU_MODEL):
+            return primary_text, usage
+        parsed = parse_receipt(primary_text)
+        if parsed.lines and parsed.total_matches:
+            return primary_text, usage
+        reason = 'brak pozycji lub niezgodna suma'
+        if not parsed.lines:
+            primary_text = ''
+
+    logger.info('Ponawiam odczyt paragonu modelem %s: %s', SONNET_MODEL, reason)
+    try:
+        sonnet_text = _transcribe(SONNET_MODEL, content, RETRY_OUTPUT_TOKENS, usage)
+    except ReceiptAiError as exc:
+        if not primary_text:
+            raise
+        logger.warning('Odczyt zapasowy nieudany, zachowuję wynik Haiku: %s', exc)
+        return primary_text, usage
+
+    fallback = parse_receipt(sonnet_text)
+    if fallback.lines and (fallback.total_matches or not primary_text):
+        return sonnet_text, usage
+    if primary_text:
+        return primary_text, usage
+    raise ReceiptAiError('Claude API nie odczytało żadnej pozycji paragonu.')
+
+
+def _is_model(model, name):
+    return model == name or model.startswith(f'{name}-')
+
+
+def _transcribe(model, content, token_limit, usage):
     request_data = {
         'model': model,
+        'max_tokens': token_limit,
         'messages': [{'role': 'user', 'content': content}],
     }
-    if model == 'claude-haiku-5-5' or model.startswith('claude-haiku-5-5-'):
+    if _is_model(model, HAIKU_MODEL):
         request_data['thinking'] = {'type': 'disabled'}
-    elif model == 'claude-sonnet-5-5' or model.startswith('claude-sonnet-5-5-'):
+    elif _is_model(model, SONNET_MODEL):
         request_data['thinking'] = {'type': 'between_tools'}
 
-    usage = {}
-    for token_limit in (MAX_OUTPUT_TOKENS, RETRY_OUTPUT_TOKENS):
-        payload = _request_claude({**request_data, 'max_tokens': token_limit})
-        for key, value in (payload.get('usage') or {}).items():
-            if isinstance(value, int):
-                usage[key] = usage.get(key, 0) + value
-        stop_reason = payload.get('stop_reason')
-        text = '\n'.join(
-            block.get('text', '') for block in payload.get('content', [])
-            if block.get('type') == 'text'
-        ).strip()
-        if stop_reason == 'refusal':
-            raise ReceiptAiError('Claude API odmówiło odczytu paragonu.')
-        if stop_reason in ('max_tokens', 'model_context_window_exceeded') or not text:
-            logger.warning('Odczyt Claude niepełny: model=%s, stop=%s, limit=%s, tekst=%s',
-                           model, stop_reason, token_limit, bool(text))
-        else:
-            return text, usage
-        if stop_reason == 'model_context_window_exceeded':
-            break
+    payload = _request_claude(request_data)
+    for key, value in (payload.get('usage') or {}).items():
+        if isinstance(value, int):
+            usage[key] = usage.get(key, 0) + value
+    stop_reason = payload.get('stop_reason')
+    text = '\n'.join(
+        block.get('text', '') for block in payload.get('content', [])
+        if block.get('type') == 'text'
+    ).strip()
+    if stop_reason == 'refusal':
+        raise ReceiptAiError('Claude API odmówiło odczytu paragonu.')
     if stop_reason in ('max_tokens', 'model_context_window_exceeded'):
-        raise ReceiptAiError('Claude API przerwało odczyt przed końcem paragonu (limit tokenów).')
-    raise ReceiptAiError('Claude API nie zwróciło tekstu paragonu mimo ponowienia odczytu.')
+        raise IncompleteReceiptAiError('Claude API przerwało odczyt przed końcem paragonu (limit tokenów).')
+    if not text:
+        raise IncompleteReceiptAiError('Claude API nie zwróciło tekstu paragonu.')
+    return text
 
 
 def _request_claude(request_data) -> dict:
