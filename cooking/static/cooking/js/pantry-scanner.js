@@ -2511,9 +2511,10 @@
                 state.needsReload = false;
                 window.location.reload();
             } else {
-                // Wiersz też: po zużyciu do zera pokazuje „Oceń”.
-                const cards = ids.map((id) => `#product-${id}, #pantry-row-${id}`).join(', ');
-                window.AppPartial.refresh(`${cards}, #pantry-metrics, [data-panel-badges]`)
+                // Serwer zwraca też wiersze zależnej grupy i liczniki „dziś”.
+                window.AppPartial.refresh('#pantry-products, #pantry-today, #pantry-category-filters', {
+                    'X-Pantry-Products': ids.join(','),
+                })
                     .catch(() => window.location.reload());
             }
         }
@@ -2970,7 +2971,7 @@
             pending.forEach((net, productId) => {
                 const form = cardFormFor(productId);
                 const card = form?.closest('.pantry-product-card');
-                const input = select('[data-stepper-amount]', form);
+                const input = form?.querySelector('[data-stepper-amount]');
                 if (card && input) {
                     showStockChange(card, net < 0 ? 'consume' : 'purchase', Math.abs(net), input.name === 'package_count');
                 }

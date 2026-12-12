@@ -1,0 +1,18 @@
+<span class="d-flex align-items-center gap-2 flex-wrap justify-content-end"
+      id="pantry-panel-badges-{{ badge_index }}" data-panel-badges>
+    {% if group.group %}
+        {% if group.status == 'empty' %}
+            <span class="pantry-stock-badge is-empty">Brak</span>
+        {% elif group.status == 'low' %}
+            <span class="pantry-stock-badge is-low">Niski stan</span>
+        {% else %}
+            <span class="pantry-stock-badge is-ok">W zapasie</span>
+        {% endif %}
+        <span class="badge bg-success-subtle text-success rounded-pill">
+            {{ group.packages }} opak. · min. {{ group.group.minimum_packages }}
+        </span>
+    {% elif group.low_count %}
+        <span class="badge bg-danger-subtle text-danger rounded-pill">{{ group.low_count }} do uzupełnienia</span>
+    {% endif %}
+    <span class="badge bg-secondary-subtle text-secondary rounded-pill">{{ group.count }} prod.</span>
+</span>

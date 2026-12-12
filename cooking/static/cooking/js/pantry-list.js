@@ -1,10 +1,9 @@
 /* Lista spiżarni: wyszukiwanie na żywo, filtry, sortowanie, grupowanie,
- * układ Lista/Kafelki i panel szczegółów - bez przeładowania strony.
+ * układ Lista/Kafelki i panel szczegółów pobierany po otwarciu.
  *
  * Wiersze (pantry_row.html) niosą dane w atrybutach data-*: flagi stanu,
  * kategorię, tekst do wyszukiwania i klucze sortowania. Kafelek #product-N
- * jest treścią panelu szczegółów: przy otwarciu przenosimy go do panelu,
- * przy zamknięciu - z powrotem. Formularze kafelka i wiersza wysyłają się
+ * jest treścią panelu szczegółów, pobieraną na żądanie. Formularze wysyłają się
  * w tle (app-actions.js, data-partial); po podmianie fragmentów filtry
  * nakładamy jeszcze raz (zdarzenie partial:swapped).
  *
@@ -46,10 +45,11 @@
     }
 
     function save() {
+        if (brandGroups) return;
         try {
-            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(brandGroups ? { ...loadSaved(), layout: state.layout } : {
+            window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
                 status: state.status, categories: [...state.categories], sort: state.sort,
-                layout: state.layout, grouped: state.grouped,
+                grouped: state.grouped,
             }));
         } catch (error) {
             // Tryb prywatny - ustawienia po prostu się nie zapamiętają.
@@ -65,7 +65,6 @@
         status: serverStatus !== null ? (SERVER_STATUS[serverStatus] ?? serverStatus) : (saved.status || ''),
         categories: new Set(serverCategory ? [serverCategory] : (saved.categories || [])),
         sort: [...(sortSelect?.options || [])].some((option) => option.value === saved.sort) ? saved.sort : 'category',
-        layout: saved.layout || 'list',
         grouped: saved.grouped !== false,
     };
 
@@ -142,27 +141,24 @@
 
     function placeRows() {
         const rows = selectAll('[data-pantry-row]', list);
-        const inDetail = new Set(openCardId ? [`product-${openCardId}`] : []);
+        const tails = new Map();
+        function place(node, target) {
+            const previous = tails.get(target);
+            const next = previous ? previous.nextElementSibling : target.firstElementChild;
+            if (next !== node) target.insertBefore(node, next);
+            tails.set(target, node);
+        }
         rows.sort(compare);
         rows.forEach((row) => {
             const id = row.dataset.pantryRow;
             const section = sectionOf(homeSection.get(id));
             const rowsHome = state.grouped ? select('[data-section-rows]', section) : flatRows;
             const tilesHome = state.grouped ? select('[data-section-tiles]', section) : flatTiles;
-            rowsHome.appendChild(row);
+            place(row, rowsHome);
             const card = cardOf(id);
-            if (card && !inDetail.has(card.id)) {
-                tilesHome.appendChild(card);
+            if (card && id !== openCardId) {
+                place(card, tilesHome);
             }
-        });
-    }
-
-    function applyLayout() {
-        list.dataset.layout = state.layout;
-        selectAll('[data-filter-layout]', toolbar).forEach((button) => {
-            const active = button.dataset.filterLayout === state.layout;
-            button.classList.toggle('is-active', active);
-            button.setAttribute('aria-pressed', String(active));
         });
     }
 
@@ -171,9 +167,7 @@
             if (resultLine) resultLine.textContent = '0 produktów';
             return;
         }
-        applyLayout();
         if (brandGroups) {
-            save();
             return;
         }
         const total = homeIndex.size;
@@ -243,7 +237,6 @@
     toolbar.addEventListener('click', (event) => {
         const statusChip = event.target.closest('[data-filter-status]');
         const categoryChip = event.target.closest('[data-filter-category]');
-        const layoutButton = event.target.closest('[data-filter-layout]');
         if (statusChip) {
             event.preventDefault();
             const value = statusChip.dataset.filterStatus;
@@ -257,9 +250,6 @@
             } else {
                 state.categories.add(value);
             }
-            apply();
-        } else if (layoutButton) {
-            state.layout = layoutButton.dataset.filterLayout;
             apply();
         }
     });
@@ -303,48 +293,64 @@
 
     // --- panel szczegółów ---------------------------------------------------
     let openCardId = null;
-    let cardPosition = null;
+    let detailRequest = null;
 
     function returnCard() {
-        if (!openCardId) {
-            return;
-        }
-        if (cardPosition) {
-            const card = cardOf(openCardId);
-            if (card) cardPosition.replaceWith(card);
-            cardPosition = null;
-        }
+        detailRequest?.abort();
+        detailRequest = null;
         openCardId = null;
-        apply();
+        detailBody.replaceChildren();
     }
 
     function openDetail(id) {
-        const card = cardOf(id);
-        if (!card || !detail || !window.bootstrap?.Offcanvas) {
+        const opener = list && select(`[data-open-detail="${CSS.escape(id)}"]`, list);
+        if (!opener || !detailBody || list.dataset.layout !== 'list' || !window.bootstrap?.Offcanvas) {
             return false;
         }
         returnCard();
         const wide = window.matchMedia('(min-width: 768px)').matches;
         detail.classList.toggle('offcanvas-bottom', !wide);
         detail.classList.toggle('offcanvas-end', wide);
-        card.hidden = false;
-        if (brandGroups) {
-            cardPosition = document.createComment('Miejsce kafelka w grupie');
-            card.before(cardPosition);
-        }
-        detailBody.replaceChildren(card);
         openCardId = id;
-        const row = select(`[data-pantry-row="${CSS.escape(id)}"] .pt-name`, list);
-        detailTitle.textContent = row ? row.textContent.trim() : 'Szczegóły';
+        detailTitle.textContent = select('.pt-name', opener)?.textContent.trim() || 'Szczegóły';
+        const status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        status.className = 'text-muted p-3';
+        status.textContent = 'Wczytywanie szczegółów…';
+        detailBody.replaceChildren(status);
         window.bootstrap.Offcanvas.getOrCreateInstance(detail).show();
+        const controller = new AbortController();
+        detailRequest = controller;
+        fetch(opener.href, {
+            headers: { 'X-Pantry-Detail': '1' },
+            credentials: 'same-origin',
+            signal: controller.signal,
+        }).then(async (response) => {
+            if (!response.ok || response.redirected) throw new Error('Brak szczegółów');
+            const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const card = doc.getElementById(`product-${id}`);
+            if (!card) throw new Error('Brak szczegółów');
+            if (detailRequest === controller) detailBody.replaceChildren(card);
+        }).catch(() => {
+            if (detailRequest !== controller || controller.signal.aborted) return;
+            const retry = document.createElement('a');
+            retry.href = opener.href;
+            retry.textContent = 'Otwórz szczegóły produktu';
+            status.replaceChildren('Nie udało się wczytać panelu. ', retry);
+        });
         return true;
     }
 
     document.addEventListener('click', (event) => {
         const opener = event.target.closest('[data-open-detail]');
-        if (opener && list?.contains(opener) && list.dataset.layout === 'list' && openDetail(opener.dataset.openDetail)) {
+        if (opener && list?.contains(opener) && !event.defaultPrevented && !event.metaKey && !event.ctrlKey
+            && !event.altKey && !event.shiftKey && openDetail(opener.dataset.openDetail)) {
             event.preventDefault();
         }
+    });
+    detail?.addEventListener('hide.bs.offcanvas', (event) => {
+        // Zachowaj formularz do czasu wysłania zmian z kolejki steppera.
+        if (select('[data-manual-movement-form][data-submitting]', detail)) event.preventDefault();
     });
     detail?.addEventListener('hidden.bs.offcanvas', returnCard);
 
@@ -352,8 +358,7 @@
         const refreshedList = select('[data-pantry-list]');
         if (refreshedList !== list) {
             const detailId = openCardId;
-            openCardId = null;
-            detailBody.replaceChildren();
+            if (detailBody) returnCard();
             list = refreshedList;
             flatSection = list?.querySelector('[data-flat-section]');
             flatRows = list?.querySelector('[data-flat-rows]');

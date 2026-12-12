@@ -8,11 +8,12 @@ Zasady (decyzje domu, 17-18.10.2026):
 
 Stan produktu liczy ``current_quantity`` (wszystkie dotychczasowe ścieżki:
 skaner, lista zakupów, gotowanie, ręczne +/-). Partie się do niego dopasowują:
-``reconcile`` przycina je od najkrótszego terminu, gdy stan spadł. Dzięki temu
-żadna istniejąca ścieżka zużycia nie musi wiedzieć o partiach.
+``reconcile`` przycina je od najkrótszego terminu podczas zapisu zużycia.
+Odczyt starszych niespójnych danych stosuje tę samą regułę bez zapisu.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -22,6 +23,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from ..models import PantryBatch, PantryCategory, PantryProduct
+from .pantry_editing import convert_to_unit
 
 EAT_FIRST_DAYS = 3
 QUICK_OFFSETS = (3, 7, 10, 14, 21)
@@ -65,20 +67,40 @@ def undated_quantity(product: PantryProduct) -> Decimal:
     return max(product.current_quantity - dated_quantity(product), Decimal('0'))
 
 
-def reconcile(product: PantryProduct) -> None:
-    """Przycina partie do stanu produktu, zaczynając od najkrótszego terminu."""
-    batches = list(product.batches.order_by('expires_on', 'created_at'))
-    excess = sum((batch.quantity for batch in batches), Decimal('0')) - max(product.current_quantity, Decimal('0'))
+def _batch_reductions(batches, stock):
+    excess = sum((batch.quantity for batch in batches), Decimal('0')) - max(stock, Decimal('0'))
     for batch in batches:
         if excess <= 0:
             break
         take = min(batch.quantity, excess)
         excess -= take
+        yield batch, take
+
+
+def reconcile(product: PantryProduct) -> None:
+    """Przycina partie do stanu produktu, zaczynając od najkrótszego terminu."""
+    batches = list(product.batches.order_by('expires_on', 'created_at', 'pk'))
+    for batch, take in _batch_reductions(batches, product.current_quantity):
         if take >= batch.quantity:
             batch.delete()
         else:
             batch.quantity -= take
             batch.save(update_fields=['quantity'])
+
+
+def convert_batch_quantities(product, old_unit, new_unit):
+    batches = list(product.batches.all())
+    kept, removed = [], []
+    for batch in batches:
+        batch.quantity = convert_to_unit(batch.quantity, old_unit, new_unit)
+        if batch.quantity:
+            kept.append(batch)
+        else:
+            removed.append(batch.pk)
+    if removed:
+        PantryBatch.objects.filter(pk__in=removed).delete()
+    if kept:
+        PantryBatch.objects.bulk_update(kept, ['quantity'])
 
 
 @transaction.atomic
@@ -108,10 +130,13 @@ def date_undated_stock(product: PantryProduct, expires_on: date):
 
 
 @transaction.atomic
-def change_batch_expiry(batch: PantryBatch, expires_on: date) -> PantryBatch:
+def change_batch_expiry(batch: PantryBatch, expires_on: date) -> PantryBatch | None:
     """Poprawka daty istniejącej partii (pomyłka przy wpisywaniu). Jeśli produkt
     ma już partię z tą datą, ilości się łączą - jedna data, jedna pozycja."""
-    batch = PantryBatch.objects.select_for_update().get(pk=batch.pk)
+    PantryProduct.objects.select_for_update().only('pk').get(pk=batch.product_id)
+    batch = PantryBatch.objects.select_for_update().filter(pk=batch.pk).first()
+    if batch is None:
+        return None
     if batch.expires_on == expires_on:
         return batch
     twin = (
@@ -132,25 +157,39 @@ def change_batch_expiry(batch: PantryBatch, expires_on: date) -> PantryBatch:
 class ExpiryOverview:
     eat_first: list          # partie z terminem do EAT_FIRST_DAYS dni (i przeterminowane)
     missing: list            # produkty z obowiązkowym terminem, które mają ilość bez daty
+    batches_by_product: dict
+
+
+def product_batches(products):
+    """Jedno zapytanie dla widoku. Projekcja przycina również starsze niespójne partie."""
+    grouped = defaultdict(list)
+    for batch in PantryBatch.objects.filter(product__in=products).order_by('expires_on', 'created_at', 'pk'):
+        grouped[batch.product_id].append(batch)
+    for product in products:
+        batches = grouped.get(product.pk, [])
+        for batch, take in _batch_reductions(batches, product.current_quantity):
+            batch.quantity -= take
+        if batches:
+            grouped[product.pk] = [batch for batch in batches if batch.quantity > 0]
+    return grouped
 
 
 def expiry_overview(products=None) -> ExpiryOverview:
     names = expiry_category_names()
     products = list(products if products is not None else PantryProduct.objects.all())
-    with_batches = set(PantryBatch.objects.filter(product__in=products).values_list('product_id', flat=True))
-    for product in products:
-        if product.pk in with_batches:
-            reconcile(product)
+    grouped = product_batches(products)
     limit = timezone.localdate() + timedelta(days=EAT_FIRST_DAYS)
-    eat_first = list(
-        PantryBatch.objects.filter(product__in=products, expires_on__lte=limit)
-        .select_related('product').order_by('expires_on', 'product__name')
-    )
-    missing = []
+    eat_first, missing = [], []
     for product in products:
-        if product.current_quantity > 0 and requires_expiry(product, names) and undated_quantity(product) > 0:
+        batches = grouped.get(product.pk, [])
+        for batch in batches:
+            if batch.expires_on <= limit:
+                batch.product = product
+                eat_first.append(batch)
+        if requires_expiry(product, names) and product.current_quantity > sum(batch.quantity for batch in batches):
             missing.append(product)
-    return ExpiryOverview(eat_first=eat_first, missing=missing)
+    eat_first.sort(key=lambda batch: (batch.expires_on, batch.product.name))
+    return ExpiryOverview(eat_first=eat_first, missing=missing, batches_by_product=grouped)
 
 
 def nearest_expiry(product: PantryProduct):

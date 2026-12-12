@@ -1,7 +1,7 @@
 {% load l10n pantry_extras %}
 {% comment %}
-Wiersz listy spiżarni (widok domyślny). Dotknięcie otwiera szczegóły - kafelek
-#product-N przenoszony do panelu (pantry-list.js). −/+ działa od razu, w tle
+Wiersz listy spiżarni (widok domyślny). Dotknięcie pobiera szczegóły do panelu
+(pantry-list.js). −/+ działa od razu, w tle
 (data-partial), i odświeża wiersz, kafelek oraz pasek „dziś”.
 Atrybuty data-* służą do filtrów i sortowania bez przeładowania.
 Kontekst: card (słownik z PantryListView), product = card.product.
@@ -12,7 +12,7 @@ Kontekst: card (słownik z PantryListView), product = card.product.
     data-expires="{{ card.sort_expires }}" data-buy="{{ card.sort_buy }}" data-last="{{ card.sort_last }}"
     data-usage="{{ card.sort_usage|unlocalize }}" data-price-change="{{ card.sort_price_change|unlocalize }}">
     {% include 'cooking/partials/pantry_product_photo.html' with thumbnail_class='pt-thumb' placeholder_class='pt-thumb' %}
-    <a class="pt-row-main" href="#product-{{ product.id }}" data-open-detail="{{ product.id }}"
+    <a class="pt-row-main" href="{% url 'cooking:pantry-product-details' product.id %}?next={{ request.get_full_path|urlencode:'' }}" data-open-detail="{{ product.id }}"
        aria-label="{{ product.label }}{% if product.group_id %}, grupa {{ product.group.name }}{% endif %} – szczegóły">
         <span class="pt-text">
             <strong class="pt-name">{{ product.name }}</strong>

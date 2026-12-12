@@ -42,6 +42,7 @@ from ..models import (
     ShoppingSyncOperation,
 )
 from .product_groups import restock_target
+from .pantry_batches import reconcile
 from .pantry_quantities import (
     convert_pantry_quantity,
     counts_in_packages,
@@ -185,6 +186,7 @@ def remove_purchase_from_pantry(item):
     product.save(update_fields=['current_quantity', 'current_package_count', 'updated_at'])
     item.pantry_movement = None
     movement.delete()
+    reconcile(product)
 
 
 def refresh_pantry_purchase(item, user=None):
@@ -408,6 +410,8 @@ def apply_pantry_scan(product, action, count, occurred_on, note=''):
         occurred_on=occurred_on,
         note=note[:255],
     )
+    if action == PantryMovement.CONSUME and fulfilled > 0:
+        reconcile(product)
     return insufficient
 
 

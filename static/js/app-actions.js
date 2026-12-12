@@ -410,6 +410,20 @@
         return page ? page.dataset.partialDefault : '';
     }
 
+    function responseSelector(response, doc, fallback) {
+        if (response.headers.get('X-Pantry-Fragment') !== '1') {
+            return fallback;
+        }
+        // Fragment zawiera dokładnie wiersze, kafelki i liczniki do podmiany.
+        return [...doc.querySelectorAll('#pantry-today, [data-pantry-row], [data-pantry-product-id], [data-panel-badges]')]
+            .map((node) => `#${CSS.escape(node.id)}`).join(', ');
+    }
+
+    function pantryHeaders(headers = {}) {
+        const card = document.querySelector('[data-pantry-detail] [data-pantry-product-id]');
+        return card ? { ...headers, 'X-Pantry-Card': card.dataset.pantryProductId } : headers;
+    }
+
     async function submitPartial(form, submitter, selector) {
         let body;
         try {
@@ -435,14 +449,15 @@
             ? setTimeout(() => submitter.classList.add('is-busy'), 150)
             : null;
         try {
+            const pantry = form.closest('[data-pantry-list], [data-pantry-detail]');
             const response = await fetch(form.action, {
                 method: 'POST',
                 body,
                 credentials: 'same-origin',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                headers: pantry ? pantryHeaders({ 'X-Pantry-Update': '1' }) : { 'X-Requested-With': 'XMLHttpRequest' },
             });
             const landed = new URL(response.url);
-            if (landed.pathname !== global.location.pathname) {
+            if (response.headers.get('X-Pantry-Fragment') !== '1' && landed.pathname !== global.location.pathname) {
                 // Serwer odesłał gdzie indziej (np. do logowania albo lista
                 // została zakończona) - wtedy zwykłe przejście.
                 global.location.assign(response.url);
@@ -452,7 +467,8 @@
                 throw new Error(`HTTP ${response.status}`);
             }
             const doc = parser.parseFromString(await response.text(), 'text/html');
-            applyDocument(doc, selector, submitter || form);
+            const fallback = pantry ? '#pantry-products, #pantry-today, #pantry-category-filters' : selector;
+            applyDocument(doc, responseSelector(response, doc, fallback), submitter || form);
             const failed = Boolean(doc.querySelector('main .alert-danger.app-message'));
             if (!failed) {
                 afterSuccess(form);
@@ -497,17 +513,17 @@
     }
 
     /** Pobiera bieżącą stronę jeszcze raz i podmienia wskazane fragmenty. */
-    async function refresh(selector) {
-        const response = await fetch(currentUrl(), { credentials: 'same-origin' });
+    async function refresh(selector, headers = {}) {
+        const response = await fetch(currentUrl(), { credentials: 'same-origin', headers: pantryHeaders(headers) });
         if (!response.ok || new URL(response.url).pathname !== global.location.pathname) {
             global.location.reload();
             return;
         }
         const doc = parser.parseFromString(await response.text(), 'text/html');
-        applyDocument(doc, selector);
+        applyDocument(doc, responseSelector(response, doc, selector));
     }
 
-    global.AppPartial = { optimistic, refresh, apply: applyDocument };
+    global.AppPartial = { optimistic, refresh, apply: applyDocument, responseSelector, pantryHeaders };
 
     // ---------------------------------------------------------------------
     // 4. To samo miejsce na stronie po zwykłym wysłaniu formularza

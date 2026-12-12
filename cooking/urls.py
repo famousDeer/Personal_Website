@@ -60,6 +60,7 @@ urlpatterns = [
     path('pantry/groups/<int:group_id>/', views.UpdateProductGroupView.as_view(), name='update-product-group'),
     path('pantry/groups/<int:group_id>/delete/', views.DeleteProductGroupView.as_view(), name='delete-product-group'),
     path('pantry/<int:product_id>/edit/', views.EditPantryProductView.as_view(), name='edit-pantry-product'),
+    path('pantry/<int:product_id>/details/', views.PantryListView.as_view(), name='pantry-product-details'),
     path('pantry/<int:product_id>/delete/', views.DeletePantryProductView.as_view(), name='delete-pantry-product'),
     path('pantry/<int:product_id>/expiry/', views.PantryExpiryView.as_view(), name='pantry-expiry'),
     path('pantry/batch/<int:batch_id>/expiry/', views.PantryBatchExpiryView.as_view(), name='pantry-batch-expiry'),

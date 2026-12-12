@@ -93,15 +93,10 @@ class Command(BaseCommand):
         """Raz dziennie: co kończy się dziś albo jutro (i co już po terminie)."""
         from datetime import timedelta
 
-        from cooking.models import PantryBatch
         from cooking.services.pantry_batches import expiry_overview
 
         today = timezone.localdate()
-        expiry_overview()   # dopasowuje partie do stanu (zużyte nie przypominają się)
-        batches = list(
-            PantryBatch.objects.filter(expires_on__lte=today + timedelta(days=1), product__current_quantity__gt=0)
-            .select_related('product').order_by('expires_on', 'product__name')
-        )
+        batches = [batch for batch in expiry_overview().eat_first if batch.expires_on <= today + timedelta(days=1)]
         if not batches:
             self.stdout.write('Terminy: nic się nie kończy.')
             return 0

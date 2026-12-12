@@ -1,4 +1,4 @@
 <div class="pt-toggle" role="group" aria-label="Układ">
-    <button type="button" class="is-active" data-filter-layout="list" aria-pressed="true" title="Lista"><i class="bi bi-list-ul" aria-hidden="true"></i><span class="visually-hidden">Lista</span></button>
-    <button type="button" data-filter-layout="tiles" aria-pressed="false" title="Kafelki"><i class="bi bi-grid-3x2-gap" aria-hidden="true"></i><span class="visually-hidden">Kafelki</span></button>
+    <a href="?{% if layout_query %}{{ layout_query }}&amp;{% endif %}uklad=lista" class="{% if pantry_layout == 'list' %}is-active{% endif %}" data-filter-layout="list" {% if pantry_layout == 'list' %}aria-current="true"{% endif %} title="Lista"><i class="bi bi-list-ul" aria-hidden="true"></i><span class="visually-hidden">Lista</span></a>
+    <a href="?{% if layout_query %}{{ layout_query }}&amp;{% endif %}uklad=kafelki" class="{% if pantry_layout == 'tiles' %}is-active{% endif %}" data-filter-layout="tiles" {% if pantry_layout == 'tiles' %}aria-current="true"{% endif %} title="Kafelki"><i class="bi bi-grid-3x2-gap" aria-hidden="true"></i><span class="visually-hidden">Kafelki</span></a>
 </div>

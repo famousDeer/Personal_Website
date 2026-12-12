@@ -1,0 +1,8 @@
+{% extends 'cooking/index.html' %}
+{% load ui %}
+{% block title %}{{ product.label }} – spiżarnia{% endblock %}
+{% block cooking_editor_assets %}{% endblock %}
+{% block content_cooking %}
+    {% page_head title=product.label eyebrow="Spiżarnia" back=pantry_next back_label="Wróć do spiżarni" %}{% endpage_head %}
+    {% include 'cooking/partials/pantry_card.html' %}
+{% endblock %}

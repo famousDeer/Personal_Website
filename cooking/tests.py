@@ -447,7 +447,7 @@ class PantryTests(TestCase):
             current_quantity=Decimal('2.50'),
         )
 
-        response = self.client.get(reverse('cooking:pantry'))
+        response = self.client.get(reverse('cooking:pantry-product-details', args=[product.pk]))
 
         self.assertContains(
             response,
@@ -469,7 +469,7 @@ class PantryTests(TestCase):
             current_package_count=2,
         )
 
-        response = self.client.get(reverse('cooking:pantry'))
+        response = self.client.get(reverse('cooking:pantry-product-details', args=[product.pk]))
 
         self.assertContains(
             response,
@@ -545,7 +545,7 @@ class PantryTests(TestCase):
         )
 
     def test_empty_product_without_history_shows_immediate_restock_alert(self):
-        PantryProduct.objects.create(
+        product = PantryProduct.objects.create(
             created_by=self.user,
             name='Pusty produkt',
             category='Inne',
@@ -554,7 +554,7 @@ class PantryTests(TestCase):
             minimum_quantity=Decimal('0.00'),
         )
 
-        response = self.client.get(reverse('cooking:pantry'))
+        response = self.client.get(reverse('cooking:pantry-product-details', args=[product.pk]))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Zapas osiągnął ustawione minimum')
@@ -2820,7 +2820,7 @@ class EditPantryProductTests(TestCase):
         self.assertContains(response, 'value="9"', status_code=400)
 
     def test_pantry_card_links_to_edit_form(self):
-        response = self.client.get(reverse('cooking:pantry'))
+        response = self.client.get(reverse('cooking:pantry-product-details', args=[self.product.pk]))
 
         self.assertContains(response, self.url)
 
@@ -4021,7 +4021,7 @@ class ProductGroupManagementTests(TestCase):
         group = ProductGroup.objects.create(name='Jogurt naturalny', minimum_packages=1)
         PantryProduct.objects.filter(pk__in=[self.pilos.pk, self.piatnica.pk]).update(group=group)
 
-        response = self.client.get(reverse('cooking:pantry'))
+        response = self.client.get(reverse('cooking:pantry'), {'uklad': 'kafelki'})
 
         cards = {card['product'].name: card for card in response.context['product_cards']}
         empty_brand = cards['Jogurt naturalny Piątnica']
@@ -4300,7 +4300,7 @@ class AutomaticListInPiecesTests(TestCase):
         self.yogurt.current_package_count = 5
         self.yogurt.save()
 
-        response = self.client.get(reverse('cooking:pantry'))
+        response = self.client.get(reverse('cooking:pantry-product-details', args=[self.yogurt.pk]))
 
         self.assertContains(response, 'Uczę się zużycia')
         self.assertContains(response, 'Do prognozy potrzebuję jeszcze 4 zużycia i 25 dni obserwacji.')
@@ -5078,7 +5078,7 @@ class PantryOneOffTests(TestCase):
         self.assertIn('Herbata', self.suggestion_names())
 
     def test_pantry_card_shows_state_and_counts_skip_it(self):
-        response = self.client.get(reverse('cooking:pantry'))
+        response = self.client.get(reverse('cooking:pantry'), {'uklad': 'kafelki'})
 
         self.assertContains(response, 'is-one-off')
         self.assertContains(response, 'Kupuję ponownie')
@@ -5099,7 +5099,7 @@ class PantryOneOffTests(TestCase):
 
         response = self.client.post(url, {'one_off': '1', 'next': '/cooking/pantry/?q=Mleko'})
 
-        self.assertRedirects(response, f'/cooking/pantry/?q=Mleko#product-{self.milk.pk}',
+        self.assertRedirects(response, f'/cooking/pantry/?q=Mleko#pantry-row-{self.milk.pk}',
                              fetch_redirect_response=False)
         self.milk.refresh_from_db()
         self.assertTrue(self.milk.one_off)
@@ -5117,7 +5117,7 @@ class PantryOneOffTests(TestCase):
             created_by=self.user, name='Mleko Łaciate', group=group,
             unit=PantryProduct.UNIT_PIECE, current_quantity=Decimal('2.00'),
         )
-        response = self.client.get(reverse('cooking:pantry'))
+        response = self.client.get(reverse('cooking:pantry'), {'uklad': 'kafelki'})
         content = response.content.decode()
 
         self.assertIn(f'id="restock-toggle-{self.milk.pk}"', content)

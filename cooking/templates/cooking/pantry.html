@@ -157,7 +157,7 @@
     {% if product_groups and view_mode != 'grupy' %}
         {% include 'cooking/partials/pantry_list.html' %}
     {% elif product_groups %}
-        <div class="pantry-category-list pt-list animate-fade-in-up" data-pantry-list data-layout="tiles">
+        <div class="pantry-category-list pt-list animate-fade-in-up" data-pantry-list data-layout="{{ pantry_layout }}">
             {% for group in product_groups %}
                 <section class="pantry-category-panel">
                     <button class="pantry-category-header" type="button" data-bs-toggle="collapse"
@@ -168,24 +168,7 @@
                             <i class="bi bi-chevron-down pantry-category-chevron"></i>
                             <span class="fw-bold text-truncate">{{ group.name }}</span>
                         </span>
-                        <span class="d-flex align-items-center gap-2 flex-wrap justify-content-end"
-                              id="pantry-panel-badges-{{ forloop.counter }}" data-panel-badges>
-                            {% if group.group %}
-                                {% if group.status == 'empty' %}
-                                    <span class="pantry-stock-badge is-empty">Brak</span>
-                                {% elif group.status == 'low' %}
-                                    <span class="pantry-stock-badge is-low">Niski stan</span>
-                                {% else %}
-                                    <span class="pantry-stock-badge is-ok">W zapasie</span>
-                                {% endif %}
-                                <span class="badge bg-success-subtle text-success rounded-pill">
-                                    {{ group.packages }} opak. · min. {{ group.group.minimum_packages }}
-                                </span>
-                            {% elif group.low_count %}
-                                <span class="badge bg-danger-subtle text-danger rounded-pill">{{ group.low_count }} do uzupełnienia</span>
-                            {% endif %}
-                            <span class="badge bg-secondary-subtle text-secondary rounded-pill">{{ group.count }} prod.</span>
-                        </span>
+                        {% include 'cooking/partials/pantry_group_badges.html' with badge_index=forloop.counter %}
                     </button>
 
                     <div id="pantry-category-{{ forloop.counter }}" class="collapse {% if group.open or current_category %}show{% endif %}">

@@ -4,7 +4,9 @@
     {% endfor %}
 </ul>
 <div class="pantry-product-grid pt-tiles" data-section-tiles>
+    {% if pantry_layout == 'tiles' %}
     {% for card in group.cards %}
         {% with product=card.product %}{% include 'cooking/partials/pantry_card.html' %}{% endwith %}
     {% endfor %}
+    {% endif %}
 </div>

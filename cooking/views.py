@@ -1,16 +1,19 @@
 import json
 import mimetypes
 from collections import defaultdict
+from copy import copy
 import re
 from datetime import timedelta
 from uuid import UUID, uuid4
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit
 
 from django.contrib import messages
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Max, Min, Prefetch, Q, Sum
-from django.http import FileResponse, Http404, JsonResponse
+from django.db.models import Count, Max, Prefetch, Q, Sum
+from django.http import FileResponse, Http404, JsonResponse, QueryDict
 from django.urls import reverse
+from django.utils.cache import patch_vary_headers
 from django.utils.http import urlencode
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views import View
@@ -76,8 +79,8 @@ from .services.polish import completion_message, polish_count, polish_number
 from .services.receipt_prices import barcode_link_candidates, price_summaries
 from .services.receipts import assign_barcode
 from .services.pantry_batches import (
-    add_batch, change_batch_expiry, date_undated_stock, expiry_category_names, expiry_overview, parse_expiry, quick_dates,
-    requires_expiry,
+    add_batch, change_batch_expiry, convert_batch_quantities, date_undated_stock, expiry_category_names, expiry_overview,
+    parse_expiry, quick_dates, reconcile, requires_expiry,
 )
 from .services.shopping_sync import (
     complete_shopping_list,
@@ -884,15 +887,36 @@ def pantry_row_context(product, card, batches, undated, last_purchase, receipt_n
 
 
 class PantryListView(LoginRequiredMixin, View):
-    def get(self, request):
+    def get(self, request, product_id=None):
+        raw_ids = request.headers.get('X-Pantry-Products', '').split(',')
+        ids = {int(value) for value in raw_ids[:250] if value.isascii() and value.isdigit() and len(value) <= 18}
+        updated_ids = ids if product_id is None and ids and not self.has_server_filters(request.GET) else None
+        response = self.render_pantry(request, product_id=product_id, updated_ids=updated_ids)
+        patch_vary_headers(response, ('X-Pantry-Detail',) if product_id else ('X-Pantry-Products',))
+        return response
+
+    @staticmethod
+    def has_server_filters(query):
+        return any(query.get(key, '').strip() for key in ('q', 'status', 'category'))
+
+    @staticmethod
+    def render_pantry(request, *, product_id=None, updated_ids=None):
         today = timezone.localdate()
+        detail_only = product_id is not None
+        layout = 'tiles' if request.GET.get('uklad') == 'kafelki' else 'list'
+        view_mode = 'grupy' if request.GET.get('widok') == 'grupy' else 'kategorie'
+        if detail_only:
+            target = get_object_or_404(PantryProduct.objects.only('group_id'), pk=product_id)
+            scope = Q(group_id=target.group_id) if target.group_id else Q(pk=target.pk)
+        else:
+            scope = Q()
         all_products = list(PantryProduct.objects.select_related('group').prefetch_related(
             'group__products',
             pantry_forecast_movements_prefetch(today),
-        ))
-        search_query = request.GET.get('q', '').strip()
-        status_filter = request.GET.get('status', '').strip()
-        category_filter = request.GET.get('category', '').strip()
+        ).filter(scope))
+        search_query = '' if detail_only else request.GET.get('q', '').strip()
+        status_filter = '' if detail_only else request.GET.get('status', '').strip()
+        category_filter = '' if detail_only else request.GET.get('category', '').strip()
 
         products = all_products
         if search_query:
@@ -906,20 +930,25 @@ class PantryListView(LoginRequiredMixin, View):
         if category_filter:
             products = [product for product in products if product.category == category_filter]
 
-        visible_products = list(products)
+        visible_products = [p for p in products if not detail_only or p.pk == product_id]
+        card_ids = None if updated_ids is None else set(updated_ids)
+        if card_ids is not None:
+            group_ids = {p.group_id for p in all_products if p.pk in card_ids and p.group_id}
+            card_ids.update(p.pk for p in all_products if p.group_id in group_ids)
+        detailed_products = [p for p in visible_products if card_ids is None or p.pk in card_ids]
         catalog_by_barcode = {
             entry.lookup_barcode: entry
             for entry in ProductCatalogEntry.objects.filter(
                 source=ProductCatalogEntry.SOURCE_OPEN_FOOD_FACTS,
                 status=ProductCatalogEntry.STATUS_FOUND,
-                lookup_barcode__in={product.barcode for product in visible_products if product.barcode},
+                lookup_barcode__in={product.barcode for product in detailed_products if product.barcode},
             )
         }
 
         product_cards = []
         shopping_weekday = get_household_typical_shopping_weekday()
         forecasts = forecast_pantry_products(
-            all_products,
+            visible_products,
             today=today,
             shopping_weekday=shopping_weekday,
             review_days=get_household_shopping_interval(),
@@ -938,27 +967,19 @@ class PantryListView(LoginRequiredMixin, View):
                 return False
             return group_packages.get(product.group_id, 0) > product.group.minimum_packages
 
-        prices = price_summaries([product.pk for product in visible_products])
+        prices = price_summaries([product.pk for product in detailed_products])
         expiry = expiry_overview(all_products)
-        nearest = dict(
-            PantryBatch.objects.filter(product__in=visible_products)
-            .values('product').annotate(first=Min('expires_on')).values_list('product', 'first')
-        )
-        # Lista spiżarni (pantry_row.html + pantry-list.js): partie, ostatni zakup
-        # i skróty z paragonów do wyszukiwania - po jednym zapytaniu dla wszystkich.
-        batches_by_product = defaultdict(list)
-        for batch in PantryBatch.objects.filter(product__in=visible_products).order_by('expires_on'):
-            batches_by_product[batch.product_id].append(batch)
+        batches_by_product = expiry.batches_by_product
         undated_ids = {product.pk for product in expiry.missing}
         last_purchase = dict(
-            PantryMovement.objects.filter(product__in=visible_products, movement_type=PantryMovement.PURCHASE)
+            PantryMovement.objects.filter(product__in=detailed_products, movement_type=PantryMovement.PURCHASE)
             .values('product').annotate(last=Max('occurred_on')).values_list('product', 'last')
         )
         receipt_names = defaultdict(list)
-        for product_id, text in ReceiptAlias.objects.filter(product__in=visible_products).values_list(
+        for alias_product_id, text in ReceiptAlias.objects.filter(product__in=detailed_products).values_list(
             'product_id', 'normalized_text',
         ):
-            receipt_names[product_id].append(text)
+            receipt_names[alias_product_id].append(text)
         for product in visible_products:
             forecast = forecasts[product.pk]
             average_daily = forecast.rate
@@ -966,6 +987,9 @@ class PantryListView(LoginRequiredMixin, View):
             restock_date = forecast.buy_date
             days_left = (depletion_date - today).days if depletion_date else None
             restock_in_days = (restock_date - today).days if restock_date else None
+            batches = batches_by_product.get(product.pk, [])
+            nearest = batches[0].expires_on if batches else None
+            detailed = card_ids is None or product.pk in card_ids
             card = {
                 'product': product,
                 'average_daily': average_daily,
@@ -976,10 +1000,10 @@ class PantryListView(LoginRequiredMixin, View):
                 'catalog_entry': catalog_by_barcode.get(product.barcode),
                 'forecast': forecast,
                 'price': prices.get(product.pk),
-                'expires_on': nearest.get(product.pk),
-                'expires_in': (nearest[product.pk] - today).days if product.pk in nearest else None,
-                'manual_consume_id': uuid4(),
-                'manual_purchase_id': uuid4(),
+                'expires_on': nearest,
+                'expires_in': (nearest - today).days if nearest else None,
+                'manual_consume_id': uuid4() if detailed else None,
+                'manual_purchase_id': uuid4() if detailed else None,
                 'group_covered': covered_by_group(product),
                 'group_packages': group_packages.get(product.group_id, 0),
             }
@@ -990,7 +1014,7 @@ class PantryListView(LoginRequiredMixin, View):
             )
             card['needs_restock'] = needs_restock
             card.update(pantry_row_context(
-                product, card, batches_by_product.get(product.pk, []), product.pk in undated_ids,
+                product, card, batches, product.pk in undated_ids,
                 last_purchase.get(product.pk), receipt_names.get(product.pk, []),
             ))
             if status_filter == 'low':
@@ -1008,11 +1032,42 @@ class PantryListView(LoginRequiredMixin, View):
 
         # Dwa sposoby patrzenia na tę samą spiżarnię: po kategoriach (jak dotąd)
         # albo po grupach „ten sam produkt, inna firma”.
-        view_mode = 'grupy' if request.GET.get('widok') == 'grupy' else 'kategorie'
+        if detail_only:
+            template = (
+                'cooking/partials/pantry_card.html' if request.headers.get('X-Pantry-Detail') == '1'
+                else 'cooking/pantry_product.html'
+            )
+            if not product_cards:
+                raise Http404
+            card = product_cards[0]
+            return render(request, template, {
+                'card': card, 'product': card['product'], 'quick_dates': quick_dates(today),
+                'pantry_next': safe_next(request, reverse('cooking:pantry'), prefix=reverse('cooking:pantry')),
+            })
         if view_mode == 'grupy':
             product_groups = pantry_cards_by_group(product_cards)
-        else:
+        elif updated_ids is None:
             product_groups = pantry_cards_by_category(product_cards)
+        else:
+            product_groups = []
+
+        today_counts = {
+            key: sum(1 for card in product_cards if flag in card['flags'].split())
+            for key, flag in (('expiring', 'expiring'), ('buy', 'buy'), ('undated', 'undated'), ('nobarcode', 'nobarcode'))
+        }
+        if updated_ids is not None:
+            response = render(request, 'cooking/partials/pantry_update.html', {
+                'changed_cards': [card for card in product_cards if card['product'].pk in card_ids],
+                'product_groups': product_groups,
+                'today_counts': today_counts,
+                'open_card_id': request.headers.get('X-Pantry-Card'),
+                'pantry_layout': layout,
+                'view_mode': view_mode,
+                'quick_dates': quick_dates(today),
+            })
+            response['X-Pantry-Fragment'] = '1'
+            response['Cache-Control'] = 'no-store'
+            return response
 
         movement_stats = PantryMovement.objects.aggregate(
             total_consumed=Sum('quantity', filter=Q(movement_type=PantryMovement.CONSUME)),
@@ -1027,6 +1082,8 @@ class PantryListView(LoginRequiredMixin, View):
             'product_cards': product_cards,
             'product_groups': product_groups,
             'view_mode': view_mode,
+            'pantry_layout': layout,
+            'layout_query': urlencode([(k, v) for k, v in request.GET.items() if k != 'uklad']),
             'group_count': ProductGroup.objects.count(),
             # Filtry mają przeżyć przełączenie widoku, więc przenosimy je w adresie.
             'query_without_view': urlencode(
@@ -1056,12 +1113,7 @@ class PantryListView(LoginRequiredMixin, View):
             'total_restocked': movement_stats['total_restocked'] or Decimal('0'),
             'movement_count': movement_stats['movement_count'] or 0,
             'expiry': expiry,
-            'today_counts': {
-                'expiring': sum(1 for card in product_cards if 'expiring' in card['flags']),
-                'buy': sum(1 for card in product_cards if 'buy' in card['flags']),
-                'undated': sum(1 for card in product_cards if 'undated' in card['flags']),
-                'nobarcode': sum(1 for card in product_cards if 'nobarcode' in card['flags']),
-            },
+            'today_counts': today_counts,
             'quick_dates': quick_dates(today),
             'expiry_category_names': sorted(expiry_category_names()),
             'scanner_auto_action_enabled': PANTRY_SCANNER_AUTO_ACTION_ENABLED,
@@ -1072,6 +1124,21 @@ class PantryListView(LoginRequiredMixin, View):
             'today': today,
         }
         return render(request, 'cooking/pantry.html', context)
+
+
+def pantry_update_response(request, product_ids, *, rebuild_list=False):
+    if rebuild_list or request.headers.get('X-Pantry-Update') != '1':
+        return None
+    url = safe_next(request, reverse('cooking:pantry'), prefix=reverse('cooking:pantry'))
+    parts = urlsplit(url)
+    query = QueryDict(parts.query)
+    if parts.path != reverse('cooking:pantry') or PantryListView.has_server_filters(query):
+        return None
+    page_request = copy(request)
+    page_request.path = page_request.path_info = parts.path
+    page_request.GET = query
+    page_request.META = {**request.META, 'QUERY_STRING': parts.query}
+    return PantryListView.render_pantry(page_request, updated_ids=product_ids)
 
 
 class PantryBarcodeLookupView(LoginRequiredMixin, View):
@@ -1283,6 +1350,8 @@ class PantryBarcodeActionView(LoginRequiredMixin, View):
             )
             if action == PantryMovement.PURCHASE and expires_on:
                 add_batch(product, fulfilled_quantity, expires_on)
+            elif action == PantryMovement.CONSUME and fulfilled_quantity > 0:
+                reconcile(product)
             return JsonResponse({
                 'ok': True,
                 'idempotent_replay': False,
@@ -1665,6 +1734,7 @@ class EditPantryProductView(LoginRequiredMixin, View):
         try:
             with transaction.atomic():
                 locked = PantryProduct.objects.select_for_update().get(pk=product.pk)
+                previous_position = (locked.category, locked.group_id, locked.name, locked.brand)
                 summary = self._save(request, locked)
         except ValueError as exc:
             return self._render_error(request, product_id, f'Nie udało się zapisać zmian: {exc}', 400)
@@ -1676,6 +1746,10 @@ class EditPantryProductView(LoginRequiredMixin, View):
                 409,
             )
         messages.success(request, summary)
+        new_position = (locked.category, locked.group_id, locked.name, locked.brand)
+        partial = pantry_update_response(request, [locked.pk], rebuild_list=previous_position != new_position)
+        if partial is not None:
+            return partial
         return redirect(self._back_url(request))
 
     def _render_error(self, request, product_id, message, status):
@@ -1831,6 +1905,10 @@ class EditPantryProductView(LoginRequiredMixin, View):
             converted_movements = convert_movement_history(
                 product, old_unit, unit, PantryMovement,
             )
+            if unit_convertible:
+                convert_batch_quantities(product, old_unit, unit)
+        if unit_changed or current_quantity < old_quantity_in_new_unit:
+            reconcile(product)
         if stock_changed:
             unit_label = product.display_unit
             PantryMovement.objects.create(
@@ -1927,8 +2005,16 @@ class DeletePantryProductView(LoginRequiredMixin, View):
 
 
 class PantryMovementView(LoginRequiredMixin, View):
-    @transaction.atomic
     def post(self, request, product_id):
+        try:
+            with transaction.atomic():
+                product = self._record(request, product_id)
+        except (ValueError, IntegrityError) as exc:
+            product = get_object_or_404(PantryProduct, pk=product_id)
+            messages.error(request, f'Nie udało się zapisać zmiany: {exc}')
+        return pantry_redirect_back(request, product)
+
+    def _record(self, request, product_id):
         product = get_object_or_404(
             PantryProduct.objects.select_for_update(),
             id=product_id,
@@ -1943,109 +2029,108 @@ class PantryMovementView(LoginRequiredMixin, View):
             if movement_type in (PantryMovement.CONSUME, PantryMovement.PURCHASE)
             else None
         ) or request.POST.get('operation_id')
-        try:
-            operation_id = parse_scan_id(raw_operation_id) if raw_operation_id else None
-            raw_package_count = request.POST.get('package_count')
-            packages_were_explicit = raw_package_count not in [None, '']
+        operation_id = parse_scan_id(raw_operation_id) if raw_operation_id else None
+        raw_package_count = request.POST.get('package_count')
+        packages_were_explicit = raw_package_count not in [None, '']
+        if packages_were_explicit:
+            movement_package_count = parse_scan_count(raw_package_count)
+            quantity = (
+                product.quantity_per_scan * Decimal(movement_package_count)
+            ).quantize(Decimal('0.01'))
+        else:
+            quantity = parse_pantry_decimal(request.POST.get('quantity'))
+            if quantity <= 0:
+                raise ValueError('Ilość musi być większa od zera.')
+            movement_package_count = (
+                estimated_package_count(quantity, product.quantity_per_scan)
+                if tracks_packages(product)
+                else None
+            )
+        validate_pantry_quantity_for_unit(quantity, product.unit)
+        if operation_id:
+            replay = PantryMovement.objects.filter(scan_id=operation_id).first()
+            if replay:
+                replay_requested_quantity = replay.requested_quantity or replay.quantity
+                replay_requested_packages = (
+                    replay.requested_package_count
+                    if replay.requested_package_count is not None
+                    else replay.package_count
+                )
+                if (
+                    replay.product_id != product.id
+                    or replay.movement_type != movement_type
+                    or replay_requested_quantity != quantity
+                    or replay_requested_packages != movement_package_count
+                ):
+                    raise ValueError('Identyfikator operacji został już użyty dla innej zmiany.')
+                messages.info(request, 'Ta operacja została już zapisana.')
+                return product
+        if product.current_package_count == 0 and product.current_quantity > 0:
+            sync_package_count_from_quantity(product)
+        requested_quantity = quantity
+        requested_package_count = movement_package_count
+        before_quantity = product.current_quantity
+        before_package_count = product.current_package_count
+        stock_was_insufficient = False
+
+        if movement_type == PantryMovement.CONSUME:
+            stock_was_insufficient = requested_quantity > before_quantity or bool(
+                packages_were_explicit
+                and requested_package_count > before_package_count
+            )
+            fulfilled_quantity = min(requested_quantity, before_quantity)
+            product.current_quantity = before_quantity - fulfilled_quantity
             if packages_were_explicit:
-                movement_package_count = parse_scan_count(raw_package_count)
-                quantity = (
-                    product.quantity_per_scan * Decimal(movement_package_count)
-                ).quantize(Decimal('0.01'))
+                fulfilled_package_count = min(
+                    requested_package_count,
+                    before_package_count,
+                )
+                product.current_package_count = max(
+                    0,
+                    before_package_count - fulfilled_package_count,
+                )
+                if product.current_quantity == 0:
+                    product.current_package_count = 0
             else:
-                quantity = parse_pantry_decimal(request.POST.get('quantity'))
-                if quantity <= 0:
-                    raise ValueError('Ilość musi być większa od zera.')
-                movement_package_count = (
-                    estimated_package_count(quantity, product.quantity_per_scan)
+                sync_package_count_from_quantity(product)
+                fulfilled_package_count = (
+                    before_package_count - product.current_package_count
                     if tracks_packages(product)
                     else None
                 )
-            validate_pantry_quantity_for_unit(quantity, product.unit)
-            if operation_id:
-                replay = PantryMovement.objects.filter(scan_id=operation_id).first()
-                if replay:
-                    replay_requested_quantity = replay.requested_quantity or replay.quantity
-                    replay_requested_packages = (
-                        replay.requested_package_count
-                        if replay.requested_package_count is not None
-                        else replay.package_count
-                    )
-                    if (
-                        replay.product_id != product.id
-                        or replay.movement_type != movement_type
-                        or replay_requested_quantity != quantity
-                        or replay_requested_packages != movement_package_count
-                    ):
-                        raise ValueError('Identyfikator operacji został już użyty dla innej zmiany.')
-                    messages.info(request, 'Ta operacja została już zapisana.')
-                    return pantry_redirect_back(request, product)
-            if product.current_package_count == 0 and product.current_quantity > 0:
-                sync_package_count_from_quantity(product)
-            requested_quantity = quantity
-            requested_package_count = movement_package_count
-            before_quantity = product.current_quantity
-            before_package_count = product.current_package_count
-            stock_was_insufficient = False
-
-            if movement_type == PantryMovement.CONSUME:
-                stock_was_insufficient = requested_quantity > before_quantity or bool(
-                    packages_were_explicit
-                    and requested_package_count > before_package_count
-                )
-                fulfilled_quantity = min(requested_quantity, before_quantity)
-                product.current_quantity = before_quantity - fulfilled_quantity
-                if packages_were_explicit:
-                    fulfilled_package_count = min(
-                        requested_package_count,
-                        before_package_count,
-                    )
-                    product.current_package_count = max(
-                        0,
-                        before_package_count - fulfilled_package_count,
-                    )
-                    if product.current_quantity == 0:
-                        product.current_package_count = 0
-                else:
-                    sync_package_count_from_quantity(product)
-                    fulfilled_package_count = (
-                        before_package_count - product.current_package_count
-                        if tracks_packages(product)
-                        else None
-                    )
-                message = f'Zapisano zużycie: {product.label}.'
-            elif movement_type == PantryMovement.PURCHASE:
-                fulfilled_quantity = requested_quantity
-                fulfilled_package_count = requested_package_count
-                validate_pantry_storage_quantity(before_quantity + fulfilled_quantity)
-                product.current_quantity = before_quantity + fulfilled_quantity
-                if packages_were_explicit:
-                    parse_package_count(before_package_count + requested_package_count)
-                    product.current_package_count = before_package_count + requested_package_count
-                else:
-                    sync_package_count_from_quantity(product)
-                message = f'Uzupełniono produkt: {product.label}.'
+            message = f'Zapisano zużycie: {product.label}.'
+        elif movement_type == PantryMovement.PURCHASE:
+            fulfilled_quantity = requested_quantity
+            fulfilled_package_count = requested_package_count
+            validate_pantry_storage_quantity(before_quantity + fulfilled_quantity)
+            product.current_quantity = before_quantity + fulfilled_quantity
+            if packages_were_explicit:
+                parse_package_count(before_package_count + requested_package_count)
+                product.current_package_count = before_package_count + requested_package_count
             else:
-                raise ValueError('Nieznany typ operacji.')
+                sync_package_count_from_quantity(product)
+            message = f'Uzupełniono produkt: {product.label}.'
+        else:
+            raise ValueError('Nieznany typ operacji.')
 
-            product.save(update_fields=['current_quantity', 'current_package_count', 'updated_at'])
-            PantryMovement.objects.create(
-                product=product,
-                movement_type=movement_type,
-                quantity=fulfilled_quantity,
-                requested_quantity=requested_quantity,
-                occurred_on=timezone.localdate(),
-                note=request.POST.get('note', '').strip(),
-                package_count=fulfilled_package_count,
-                requested_package_count=requested_package_count,
-                stock_was_insufficient=stock_was_insufficient,
-                scan_id=operation_id,
-            )
-            messages.success(request, message)
-        except Exception as exc:
-            messages.error(request, f'Nie udało się zapisać zmiany: {exc}')
+        product.save(update_fields=['current_quantity', 'current_package_count', 'updated_at'])
+        PantryMovement.objects.create(
+            product=product,
+            movement_type=movement_type,
+            quantity=fulfilled_quantity,
+            requested_quantity=requested_quantity,
+            occurred_on=timezone.localdate(),
+            note=request.POST.get('note', '').strip(),
+            package_count=fulfilled_package_count,
+            requested_package_count=requested_package_count,
+            stock_was_insufficient=stock_was_insufficient,
+            scan_id=operation_id,
+        )
+        if movement_type == PantryMovement.CONSUME and fulfilled_quantity > 0:
+            reconcile(product)
+        messages.success(request, message)
 
-        return pantry_redirect_back(request, product)
+        return product
 
 
 class PantryRestockToggleView(LoginRequiredMixin, View):
@@ -2077,10 +2162,15 @@ def pantry_redirect_back(request, product):
     Wcześniej każda operacja ręczna wracała na /cooking/pantry/ bez filtrów,
     na samą górę - na długiej liście trzeba było szukać produktu od nowa.
     """
+    partial = pantry_update_response(request, [product.pk])
+    if partial is not None:
+        return partial
+    target = safe_next(request, reverse('cooking:pantry'), prefix=reverse('cooking:pantry'))
+    anchor = 'product' if QueryDict(urlsplit(target).query).get('uklad') == 'kafelki' else 'pantry-row'
     return redirect_back(
         request,
         reverse('cooking:pantry'),
-        anchor=f'product-{product.pk}',
+        anchor=f'{anchor}-{product.pk}',
         prefix=reverse('cooking:pantry'),
     )
 
@@ -2748,63 +2838,67 @@ class CookView(LoginRequiredMixin, View):
                 if quantity <= 0:
                     raise ValueError('Ilość musi być większa od zera.')
 
-                # Nazwa produktu albo grupy („Jogurt naturalny” = marka z zapasem).
-                product = recipe_pantry.resolve_pantry_product(name)
-                fulfilled_quantity = Decimal('0.00')
-                before_package_count = 0
-                if product is None:
-                    validate_pantry_quantity_for_unit(quantity, source_unit)
-                    product = PantryProduct.objects.create(
-                        created_by=request.user,
-                        name=name,
-                        category=category or 'Inne',
-                        unit=source_unit,
-                        current_quantity=Decimal('0.00'),
-                        minimum_quantity=Decimal('0.00'),
-                    )
-                    movement_quantity = quantity
-                    created_count += 1
-                else:
-                    movement_quantity = convert_pantry_quantity(quantity, source_unit, product.unit)
-                    validate_pantry_quantity_for_unit(movement_quantity, product.unit)
-                    if product.current_package_count == 0 and product.current_quantity > 0:
+                with transaction.atomic():
+                    # Nazwa produktu albo grupy („Jogurt naturalny” = marka z zapasem).
+                    product = recipe_pantry.resolve_pantry_product(name)
+                    fulfilled_quantity = Decimal('0.00')
+                    before_package_count = 0
+                    if product is None:
+                        validate_pantry_quantity_for_unit(quantity, source_unit)
+                        product = PantryProduct.objects.create(
+                            created_by=request.user,
+                            name=name,
+                            category=category or 'Inne',
+                            unit=source_unit,
+                            current_quantity=Decimal('0.00'),
+                            minimum_quantity=Decimal('0.00'),
+                        )
+                        movement_quantity = quantity
+                        created_count += 1
+                    else:
+                        product = PantryProduct.objects.select_for_update().get(pk=product.pk)
+                        movement_quantity = convert_pantry_quantity(quantity, source_unit, product.unit)
+                        validate_pantry_quantity_for_unit(movement_quantity, product.unit)
+                        if product.current_package_count == 0 and product.current_quantity > 0:
+                            sync_package_count_from_quantity(product)
+                        before_package_count = product.current_package_count
+                        fulfilled_quantity = min(movement_quantity, product.current_quantity)
+                        product.current_quantity -= fulfilled_quantity
                         sync_package_count_from_quantity(product)
-                    before_package_count = product.current_package_count
-                    fulfilled_quantity = min(movement_quantity, product.current_quantity)
-                    product.current_quantity -= fulfilled_quantity
-                    sync_package_count_from_quantity(product)
-                    if category and not product.category:
-                        product.category = category
-                    product.save(update_fields=[
-                        'current_quantity', 'current_package_count', 'category', 'updated_at',
-                    ])
+                        if category and not product.category:
+                            product.category = category
+                        product.save(update_fields=[
+                            'current_quantity', 'current_package_count', 'category', 'updated_at',
+                        ])
+                        if fulfilled_quantity > 0:
+                            reconcile(product)
 
-                package_tracking = tracks_packages(product)
-                fulfilled_package_count = (
-                    max(before_package_count - product.current_package_count, 0)
-                    if package_tracking
-                    else None
-                )
-                requested_package_count = (
-                    estimated_package_count(movement_quantity, product.quantity_per_scan)
-                    if package_tracking
-                    else None
-                )
+                    package_tracking = tracks_packages(product)
+                    fulfilled_package_count = (
+                        max(before_package_count - product.current_package_count, 0)
+                        if package_tracking
+                        else None
+                    )
+                    requested_package_count = (
+                        estimated_package_count(movement_quantity, product.quantity_per_scan)
+                        if package_tracking
+                        else None
+                    )
 
-                note = 'Gotowanie'
-                if recipe:
-                    note = f'Gotowanie: {recipe.title}'
-                PantryMovement.objects.create(
-                    product=product,
-                    movement_type=PantryMovement.CONSUME,
-                    quantity=fulfilled_quantity,
-                    requested_quantity=movement_quantity,
-                    occurred_on=timezone.localdate(),
-                    note=note,
-                    package_count=fulfilled_package_count,
-                    requested_package_count=requested_package_count,
-                    stock_was_insufficient=movement_quantity > fulfilled_quantity,
-                )
+                    note = 'Gotowanie'
+                    if recipe:
+                        note = f'Gotowanie: {recipe.title}'
+                    PantryMovement.objects.create(
+                        product=product,
+                        movement_type=PantryMovement.CONSUME,
+                        quantity=fulfilled_quantity,
+                        requested_quantity=movement_quantity,
+                        occurred_on=timezone.localdate(),
+                        note=note,
+                        package_count=fulfilled_package_count,
+                        requested_package_count=requested_package_count,
+                        stock_was_insufficient=movement_quantity > fulfilled_quantity,
+                    )
                 consumed_count += 1
             except Exception as exc:
                 errors.append(f'{name}: {exc}')
@@ -2867,10 +2961,10 @@ class PantryExpiryView(LoginRequiredMixin, View):
                 raise ValueError('Wybierz datę przydatności.')
         except ValueError as exc:
             messages.error(request, str(exc))
-            return redirect_back(request, reverse('cooking:pantry'))
+            return pantry_update_response(request, [product.pk]) or redirect_back(request, reverse('cooking:pantry'))
         if date_undated_stock(product, expires_on):
             messages.success(request, f'{product.label}: ważne do {expires_on:%d.%m.%Y}.')
-        return redirect_back(request, reverse('cooking:pantry'))
+        return pantry_update_response(request, [product.pk]) or redirect_back(request, reverse('cooking:pantry'))
 
 
 class PantryBatchExpiryView(LoginRequiredMixin, View):
@@ -2888,11 +2982,12 @@ class PantryBatchExpiryView(LoginRequiredMixin, View):
                 raise ValueError('Wybierz datę przydatności.')
         except ValueError as exc:
             messages.error(request, str(exc))
-            return redirect_back(request, reverse('cooking:pantry'))
+            return pantry_update_response(request, [batch.product_id]) or redirect_back(request, reverse('cooking:pantry'))
         old_date = batch.expires_on
-        change_batch_expiry(batch, expires_on)
-        if old_date != expires_on:
+        if change_batch_expiry(batch, expires_on) is None:
+            messages.error(request, 'Tej partii już nie ma w spiżarni - odśwież stronę.')
+        elif old_date != expires_on:
             messages.success(
                 request, f'{batch.product.label}: termin zmieniony z {old_date:%d.%m.%Y} na {expires_on:%d.%m.%Y}.',
             )
-        return redirect_back(request, reverse('cooking:pantry'))
+        return pantry_update_response(request, [batch.product_id]) or redirect_back(request, reverse('cooking:pantry'))

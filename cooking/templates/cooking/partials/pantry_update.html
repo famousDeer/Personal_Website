@@ -1,0 +1,19 @@
+{% include 'cooking/partials/pantry_today.html' %}
+{% for card in changed_cards %}
+    {% with product=card.product %}
+        {% include 'cooking/partials/pantry_row.html' %}
+        {% if pantry_layout == 'tiles' or product.pk|stringformat:'s' == open_card_id %}
+            {% include 'cooking/partials/pantry_card.html' %}
+        {% endif %}
+    {% endwith %}
+{% endfor %}
+{% if view_mode == 'grupy' %}
+    {% for group in product_groups %}
+        {% include 'cooking/partials/pantry_group_badges.html' with badge_index=forloop.counter %}
+    {% endfor %}
+{% endif %}
+<main>
+    {% for message in messages %}
+        <div class="app-message alert alert-{{ message.level_tag }}" role="status">{{ message }}</div>
+    {% endfor %}
+</main>

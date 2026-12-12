@@ -81,19 +81,23 @@
         closeButton.disabled = true;
         form.setAttribute('aria-busy', 'true');
         try {
-            const response = await fetch(form.action, { method: 'POST', body: payload });
+            const response = await fetch(form.action, {
+                method: 'POST', body: payload,
+                headers: window.AppPartial.pantryHeaders({ 'X-Pantry-Update': '1' }),
+            });
             const doc = parser.parseFromString(await response.text(), 'text/html');
             if (!response.ok) {
                 const message = doc.querySelector('main .app-message.alert-danger, #app-toasts .is-error .app-toast-text');
                 showError(message?.textContent.trim() || 'Nie udało się zapisać zmian. Sprawdź dane i spróbuj ponownie.');
                 return;
             }
-            if (!doc.getElementById('pantry-products')) {
+            const selector = window.AppPartial.responseSelector(response, doc, '#pantry-products, #pantry-today, #pantry-category-filters');
+            if (!doc.getElementById('pantry-products') && !doc.getElementById(`pantry-row-${productId}`)) {
                 throw new Error('Brak zaktualizowanej listy.');
             }
             const row = document.getElementById(`pantry-row-${productId}`);
             dialog.close();
-            window.AppPartial.apply(doc, '#pantry-products, #pantry-today, #pantry-category-filters', row);
+            window.AppPartial.apply(doc, selector, row);
             const editLink = document.querySelector(`[data-pantry-detail] [data-pantry-edit="${CSS.escape(productId)}"]`);
             const updatedRow = document.getElementById(`pantry-row-${productId}`);
             const updatedCard = document.getElementById(`product-${productId}`);

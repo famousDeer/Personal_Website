@@ -4,7 +4,9 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import User
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -68,7 +70,7 @@ class PantryListTests(TestCase):
         batch = self.yogurt.batches.get()
         url = reverse('cooking:pantry-batch-expiry', args=[batch.pk])
         page = self.client.get(reverse('cooking:pantry'))
-        self.assertContains(page, url)
+        self.assertContains(self.client.get(reverse('cooking:pantry-product-details', args=[self.yogurt.pk])), url)
         self.assertEqual(page.context['today_counts']['expiring'], 1)
 
         response = self.client.post(url, {'expires_on': self.in_days(20).isoformat(), 'next': reverse('cooking:pantry')}, follow=True)
@@ -138,7 +140,7 @@ class PantryListTests(TestCase):
         self.assertRegex(page.content.decode(), r'id="pantry-row-%d"[^>]*data-search="[^"]*ryz bial 1kg' % self.rice.pk)
 
     def test_groups_view_keeps_accordion(self):
-        page = self.client.get(reverse('cooking:pantry'), {'widok': 'grupy'})
+        page = self.client.get(reverse('cooking:pantry'), {'widok': 'grupy', 'uklad': 'kafelki'})
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'data-bs-target="#pantry-category-1"')
         self.assertContains(page, 'data-filter-layout="list"', count=1)
@@ -146,4 +148,77 @@ class PantryListTests(TestCase):
         for product in (self.yogurt, self.milk, self.rice):
             self.assertContains(page, f'id="pantry-row-{product.pk}"', count=1)
             self.assertContains(page, f'id="product-{product.pk}"', count=1)
-        self.assertContains(page, 'Wróć do listy')
+
+    def test_details_are_loaded_only_on_demand(self):
+        pantry = reverse('cooking:pantry')
+        url = reverse('cooking:pantry-product-details', args=[self.yogurt.pk])
+        for query in ({}, {'widok': 'grupy'}):
+            page = self.client.get(pantry, query)
+            self.assertContains(page, url)
+            self.assertNotContains(page, 'data-pantry-product-id=')
+        partial = self.client.get(url, {'next': pantry + '?widok=grupy'}, HTTP_X_PANTRY_DETAIL='1')
+        self.assertContains(partial, f'id="product-{self.yogurt.pk}"', count=1)
+        self.assertContains(partial, f'name="next" value="{pantry}?widok=grupy"')
+        self.assertNotContains(partial, 'id="pantry-products"')
+        detail = self.client.get(url)
+        self.assertContains(detail, f'id="product-{self.yogurt.pk}"')
+        self.assertContains(detail, 'Wróć do spiżarni')
+        self.client.logout()
+        self.assertEqual(self.client.get(url, HTTP_X_PANTRY_DETAIL='1').status_code, 302)
+
+    def test_product_fragment_updates_group_and_today_without_unrelated_rows(self):
+        group = ProductGroup.objects.create(name='Nabiał')
+        PantryProduct.objects.filter(pk__in=[self.yogurt.pk, self.milk.pk]).update(group=group)
+        pantry = reverse('cooking:pantry')
+        page = self.client.post(reverse('cooking:pantry-movement', args=[self.yogurt.pk]), {
+            'movement_type': 'consume', 'quantity': '400', 'next': pantry + '?widok=grupy',
+        }, HTTP_X_PANTRY_UPDATE='1', HTTP_X_PANTRY_CARD=str(self.yogurt.pk))
+        self.assertEqual(page.headers['X-Pantry-Fragment'], '1')
+        self.assertEqual(set(self._rows(page)), {self.yogurt.pk, self.milk.pk})
+        self.assertContains(page, f'id="product-{self.yogurt.pk}"')
+        self.assertNotContains(page, f'id="product-{self.milk.pk}"')
+        self.assertContains(page, 'id="pantry-today"')
+        self.assertContains(page, 'data-panel-badges')
+        self.assertContains(page, 'Zapisano zużycie')
+        self.assertFalse(self.yogurt.batches.exists())
+        scanned = self.client.get(pantry, HTTP_X_PANTRY_PRODUCTS=str(self.yogurt.pk))
+        self.assertEqual(scanned.headers['X-Pantry-Fragment'], '1')
+        self.assertEqual(set(self._rows(scanned)), {self.yogurt.pk, self.milk.pk})
+
+    def test_ordinary_edit_returns_fragment_and_regrouping_redirects(self):
+        pantry = reverse('cooking:pantry')
+        url = reverse('cooking:edit-pantry-product', args=[self.yogurt.pk])
+        edited = self.client.post(url, {'next': pantry, 'notes': 'Kupować w piątek'}, HTTP_X_PANTRY_UPDATE='1')
+        self.assertEqual(edited.headers['X-Pantry-Fragment'], '1')
+        self.assertEqual(set(self._rows(edited)), {self.yogurt.pk})
+        self.yogurt.refresh_from_db()
+        self.assertEqual(self.yogurt.notes, 'Kupować w piątek')
+        renamed = self.client.post(url, {'next': pantry, 'name': 'Inny jogurt'}, HTTP_X_PANTRY_UPDATE='1')
+        self.assertRedirects(renamed, pantry, fetch_redirect_response=False)
+
+    def test_server_filter_keeps_full_page_fallback(self):
+        pantry = reverse('cooking:pantry')
+        filtered = pantry + '?status=expiring'
+        changed = self.client.post(reverse('cooking:pantry-movement', args=[self.yogurt.pk]), {
+            'movement_type': 'consume', 'quantity': '400', 'next': filtered,
+        }, HTTP_X_PANTRY_UPDATE='1', follow=True)
+        self.assertNotIn('X-Pantry-Fragment', changed.headers)
+        self.assertContains(changed, 'Brak produktów spełniających filtry')
+
+    def test_edit_converts_existing_batch_to_new_unit(self):
+        response = self.client.post(reverse('cooking:edit-pantry-product', args=[self.yogurt.pk]), {
+            'unit': PantryProduct.UNIT_KILOGRAM,
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.yogurt.batches.get().quantity, Decimal('0.40'))
+
+    def test_batch_reads_are_bulk_and_do_not_reconcile_by_writing(self):
+        # Historyczna niespójność: 400 g w partii, ale produkt już zużyty.
+        PantryProduct.objects.filter(pk=self.yogurt.pk).update(current_quantity=Decimal('0'))
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse('cooking:pantry'))
+        self.assertEqual(response.context['today_counts']['expiring'], 0)
+        batch_queries = [query['sql'] for query in queries if '"pantry_batches"' in query['sql']]
+        self.assertEqual(len(batch_queries), 1)
+        self.assertTrue(batch_queries[0].lstrip().startswith('SELECT'))
+        self.assertEqual(self.yogurt.batches.get().quantity, Decimal('400'))
