@@ -100,6 +100,12 @@
 /* Lista wpisów i luk */
 .tl-list { display: grid; gap: var(--sp-2); }
 
+.tl-category { min-width: 0; scroll-margin-top: 5rem; }
+.tl-category-summary { color: inherit; text-decoration: none; }
+.tl-category-summary:hover { color: var(--ink-1); text-decoration: underline; }
+.tl-category-name { overflow-wrap: anywhere; }
+.tl-category-summary[aria-expanded="true"] .tl-category-chevron { transform: rotate(180deg); }
+
 .tl-row {
     display: flex;
     align-items: center;

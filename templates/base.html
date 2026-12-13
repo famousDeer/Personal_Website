@@ -58,7 +58,6 @@
     <link rel="stylesheet" href="{% static 'css/tokens.css' %}">
     <link rel="stylesheet" href="{% static 'vendor/bootstrap/bootstrap.min.css' %}">
     <link rel="stylesheet" href="{% static 'vendor/bootstrap-icons/bootstrap-icons.css' %}">
-    <link rel="stylesheet" href="{% static 'vendor/flatpickr/flatpickr.min.css' %}">
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
     <link rel="stylesheet" href="{% static 'css/ui.css' %}">
     <link rel="stylesheet" href="{% static 'css/app.css' %}">
@@ -257,8 +256,7 @@
 <div class="tb" data-time-bubble data-url="{% url 'timelog:bubble' %}" data-czas-url="{% url 'timelog:index' %}" hidden></div>
 <script src="{% static 'timelog/js/bubble.js' %}" defer></script>
 {% endif %}
-<script src="{% static 'vendor/flatpickr/flatpickr.min.js' %}"></script>
-<script src="{% static 'vendor/flatpickr/pl.js' %}"></script>
+{% block date_picker %}{% endblock %}
 <script>
     (function () {
         var icon = document.getElementById('theme-icon');
@@ -363,19 +361,6 @@
             }
         });
 
-        document.addEventListener('DOMContentLoaded', function () {
-            if (typeof flatpickr !== 'undefined') {
-                flatpickr.localize(flatpickr.l10ns.pl);
-                document.querySelectorAll('[data-flatpickr="date"]').forEach(function (input) {
-                    flatpickr(input, {
-                        dateFormat: 'd.m.Y',
-                        allowInput: true,
-                        disableMobile: true,
-                        monthSelectorType: 'static',
-                    });
-                });
-            }
-        });
     })();
 </script>
 {% block extra_js %}{% endblock %}

@@ -32,6 +32,7 @@
                     <option value="{{ current_ym }}" {% if not current_month_filter or current_month_filter == current_ym %}selected{% endif %}>
                         Bieżący
                     </option>
+                    {% if selected_empty_month %}<option value="{{ current_month_filter }}" selected>{{ current_month|date:"F Y" }}</option>{% endif %}
                     {% for month in months %}
                         <option value="{{ month.date|date:'Y-m' }}" {% if current_month_filter == month.date|date:'Y-m' %}selected{% endif %}>
                             {{ month.date|date:"F Y" }}

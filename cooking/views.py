@@ -334,7 +334,7 @@ def build_shopping_suggestions():
         if product.group_id:
             grouped[product.group_id].append(product)
 
-    groups = list(ProductGroup.objects.filter(pk__in=grouped))
+    groups = [members[0].group for members in grouped.values()]
     subjects = loose + [GroupForecastSubject(group, grouped[group.pk]) for group in groups]
     forecasts = forecast_pantry_products(
         subjects,
@@ -400,6 +400,7 @@ def build_shopping_suggestions():
             'status': status if status in ['empty', 'low'] else 'forecast',
             'product': None,
             'group': group,
+            'brand_names': [member.label for member in members],
             'name': group.name,
             'category': group.category,
             'quantity': Decimal(packages),
@@ -500,12 +501,12 @@ def get_pantry_form_context(**extra_context):
     return context
 
 
-def pantry_rows_for_list(items):
+def pantry_rows_for_list(item_names):
     """Spiżarnia obok listy: to samo, co ekran „Spiżarnia” w trybie zakupów.
 
     Dla każdego produktu mówi, ile dopisze przycisk i czy już jest na liście.
     """
-    on_list = {item.name.casefold() for item in items}
+    on_list = {name.casefold() for name in item_names}
     rows = []
     for product in PantryProduct.objects.select_related('group').all():
         add = shopping_item_for_product(product)
@@ -2177,20 +2178,16 @@ def pantry_redirect_back(request, product):
 
 class ShoppingListView(LoginRequiredMixin, View):
     def get(self, request):
-        shopping_lists = ShoppingList.objects.annotate(
+        lists = ShoppingList.objects.annotate(
             item_count=Count('items'),
             purchased_count=Count('items', filter=Q(items__is_purchased=True)),
-        ).prefetch_related('items')
-        for shopping_list in shopping_lists:
+        )
+        active_lists = list(lists.filter(status=ShoppingList.ACTIVE).prefetch_related('items'))
+        completed_lists = list(lists.filter(status=ShoppingList.COMPLETED)[:6])
+        for shopping_list in active_lists + completed_lists:
             shopping_list.progress_percent = int(
                 (shopping_list.purchased_count / shopping_list.item_count) * 100
             ) if shopping_list.item_count else 0
-        active_lists = [shopping_list for shopping_list in shopping_lists if shopping_list.status == ShoppingList.ACTIVE]
-        completed_lists = [
-            shopping_list
-            for shopping_list in shopping_lists
-            if shopping_list.status == ShoppingList.COMPLETED
-        ][:6]
         suggestions = build_shopping_suggestions()
         # Na których aktywnych listach już jest dana sugestia - wybór celu
         # w formularzu od razu wyszarza to, co by się powtórzyło.
@@ -2394,6 +2391,16 @@ def touch_restored_shopping_lists(objects):
 
 class ShoppingListDetailView(LoginRequiredMixin, View):
     def get(self, request, list_id):
+        if request.GET.get('fragment') == 'zapasy':
+            shopping_list = get_object_or_404(ShoppingList, id=list_id, status=ShoppingList.ACTIVE)
+            response = render(request, 'cooking/partials/shopping_pantry_rows.html', {
+                'shopping_list': shopping_list,
+                'pantry_rows': pantry_rows_for_list(shopping_list.items.values_list('name', flat=True)),
+                'shopping_list_url': reverse('cooking:shopping-list-detail', args=[list_id]),
+            })
+            response['Cache-Control'] = 'no-store'
+            return response
+
         shopping_list = get_object_or_404(
             ShoppingList.objects.select_related('shop').prefetch_related('items__pantry_product'),
             id=list_id,
@@ -2403,6 +2410,7 @@ class ShoppingListDetailView(LoginRequiredMixin, View):
         purchased_count = sum(1 for item in items if item.is_purchased)
         progress_percent = int((purchased_count / item_count) * 100) if item_count else 0
 
+        pantry_loaded = request.GET.get('zapasy') == '1' and shopping_list.status == ShoppingList.ACTIVE
         context = get_shopping_form_context(
             request,
             shopping_list=shopping_list,
@@ -2411,7 +2419,10 @@ class ShoppingListDetailView(LoginRequiredMixin, View):
             purchased_count=purchased_count,
             remaining_count=item_count - purchased_count,
             progress_percent=progress_percent,
-            pantry_rows=pantry_rows_for_list(items),
+            pantry_products=PantryProduct.objects.values('name'),
+            pantry_loaded=pantry_loaded,
+            pantry_rows=pantry_rows_for_list(item.name for item in items) if pantry_loaded else [],
+            shopping_list_url=request.get_full_path(),
         )
         return render(request, 'cooking/shopping_detail.html', context)
 

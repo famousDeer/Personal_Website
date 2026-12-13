@@ -274,6 +274,15 @@ class ViewTests(TimelogTestCase):
         self.phone.refresh_from_db()
         self.assertTrue(self.phone.is_archived)
 
+    def test_category_editor_is_rendered_only_when_selected(self):
+        url = reverse('timelog:categories')
+        self.assertNotContains(self.client.get(url), f'id="name-{self.phone.pk}"')
+        selected = self.client.get(url, {'edycja': self.phone.pk})
+        self.assertContains(selected, f'id="name-{self.phone.pk}"', count=1)
+        self.assertNotContains(selected, f'id="name-{self.work.pk}"')
+        reordered = self.client.post(url, {'id': self.phone.pk, 'action': 'up'})
+        self.assertRedirects(reordered, f'{url}?edycja={self.phone.pk}#kategoria-{self.phone.pk}')
+
     def test_category_icon_from_picker_and_unknown_icon(self):
         self.client.post(reverse('timelog:categories'), {'action': 'add', 'name': 'Spacer z psem', 'icon': 'tl-icon-dog', 'color': 3})
         self.assertEqual(Category.objects.get(user=self.user, name='Spacer z psem').icon, 'tl-icon-dog')

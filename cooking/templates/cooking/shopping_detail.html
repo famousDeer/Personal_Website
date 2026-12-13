@@ -10,7 +10,7 @@
    na górę (data-partial, static/js/app-actions.js). Bez JavaScriptu działają
    zwyczajnie i wracają pod kotwicę pozycji. {% endcomment %}
 <div class="shopping-detail-shell animate-fade-in"
-     data-partial-default="#shopping-summary, #shopping-complete, #shopping-items, #shopping-pantry-rows">
+     data-partial-default="#shopping-summary, #shopping-complete, #shopping-items">
     <header class="u-page-head">
         <div class="u-page-head-main">
             <a class="u-back" href="{% url 'cooking:shopping-list' %}" aria-label="Wróć do list" title="Wróć do list">
@@ -148,59 +148,27 @@
                        title="Wybierz braki i produkty z prognozy, które mają trafić na tę listę">
                         <i class="bi bi-magic me-1"></i> Z sugestii
                     </a>
-                    <button class="btn btn-sm btn-outline-success" type="button" data-bs-toggle="collapse" data-bs-target="#shopping-pantry-picker" aria-expanded="false">
+                    <a class="btn btn-sm btn-outline-success" href="?zapasy=1#shopping-pantry-picker"
+                       data-shopping-pantry-toggle aria-controls="shopping-pantry-picker" aria-expanded="{{ pantry_loaded|yesno:'true,false' }}">
                         <i class="bi bi-box-seam me-1"></i> Pokaż spiżarnię
-                    </button>
+                    </a>
                 </div>
             </div>
 
-            <div class="collapse" id="shopping-pantry-picker">
+            <div class="collapse{% if pantry_loaded %} show{% endif %}" id="shopping-pantry-picker"
+                 data-pantry-source="?fragment=zapasy" data-loaded="{{ pantry_loaded|yesno:'1,0' }}">
                 <div class="shopping-pantry-search">
                     <i class="bi bi-search" aria-hidden="true"></i>
                     <input type="search" class="form-control" placeholder="Szukaj produktu"
                            aria-label="Szukaj w spiżarni" data-pantry-filter>
                 </div>
 
-                <div class="shopping-pantry-grid" id="shopping-pantry-rows" data-pantry-rows>
-                    {% for row in pantry_rows %}
-                        <div class="shopping-pantry-row {% if row.on_list %}is-on-list{% endif %}" data-pantry-name="{{ row.product.name|lower }}">
-                            <div class="shopping-pantry-body">
-                                <strong class="text-truncate">{{ row.product.name }}</strong>
-                                <span>
-                                    {{ row.product.current_quantity|qty }} {{ row.product.get_unit_display }}
-                                    {% if row.product.tracks_packages and row.product.unit != 'szt' and row.product.unit != 'opak' %} · {{ row.product.current_package_count }} opak.{% endif %}
-                                    {% if row.product.category %} · {{ row.product.category }}{% endif %}
-                                    {% if row.group %} · <i class="bi bi-collection" aria-hidden="true"></i> {{ row.group.name }}{% endif %}
-                                </span>
-                            </div>
-
-                            {% if row.product.stock_status == 'empty' %}
-                                <span class="pantry-stock-badge is-empty">Brak</span>
-                            {% elif row.product.stock_status == 'low' %}
-                                <span class="pantry-stock-badge is-low">Niski stan</span>
-                            {% else %}
-                                <span class="pantry-stock-badge is-ok">W zapasie</span>
-                            {% endif %}
-
-                            {% if row.on_list %}
-                                <span class="shopping-pantry-tag"><i class="bi bi-cart-check me-1"></i>na liście</span>
-                            {% else %}
-                                <form method="post" action="{% url 'cooking:add-pantry-product-to-shopping-list' shopping_list.id row.product.id %}"
-                                      data-partial="auto">
-                                    {% csrf_token %}
-                                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                                    <button class="btn btn-sm btn-success shopping-pantry-add" type="submit"
-                                            title="Dopisz do listy: {{ row.add_name }}">
-                                        <i class="bi bi-cart-plus"></i>
-                                        <span>{{ row.add_quantity|qty }} {{ row.add_unit_label }}</span>
-                                    </button>
-                                </form>
-                            {% endif %}
-                        </div>
-                    {% empty %}
-                        <p class="text-muted mb-0">Spiżarnia jest pusta. Produkty dodajesz w zakładce Spiżarnia.</p>
-                    {% endfor %}
-                </div>
+                {% if pantry_loaded %}
+                    {% include 'cooking/partials/shopping_pantry_rows.html' %}
+                {% else %}
+                    <div class="shopping-pantry-grid" id="shopping-pantry-rows" data-pantry-rows></div>
+                {% endif %}
+                <p class="text-muted mb-0" data-pantry-loading role="status" hidden></p>
 
                 <p class="text-muted mb-0 d-none" data-pantry-empty>Nic nie znaleziono.</p>
             </div>
@@ -233,8 +201,10 @@
                                   data-partial="auto" data-optimistic="shopping-toggle">
                                 {% csrf_token %}
                                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                                <button type="submit" class="shopping-check-button {% if item.is_purchased %}is-checked{% endif %}" title="{% if item.is_purchased %}Oznacz jako niekupione{% elif item.pantry_product_id %}Oznacz jako kupione – zapas w spiżarni uzupełni się od razu{% else %}Oznacz jako kupione{% endif %}">
-                                    <i class="bi {% if item.is_purchased %}bi-check-lg{% else %}bi-circle{% endif %}"></i>
+                                <button type="submit" id="shopping-check-{{ item.id }}" class="shopping-check-button {% if item.is_purchased %}is-checked{% endif %}"
+                                        aria-label="Oznacz jako {% if item.is_purchased %}niekupione{% else %}kupione{% endif %}: {{ item.name }}"
+                                        title="{% if item.is_purchased %}Oznacz jako niekupione{% elif item.pantry_product_id %}Oznacz jako kupione – zapas w spiżarni uzupełni się od razu{% else %}Oznacz jako kupione{% endif %}">
+                                    <i class="bi {% if item.is_purchased %}bi-check-lg{% else %}bi-circle{% endif %}" aria-hidden="true"></i>
                                 </button>
                             </form>
                         {% else %}
@@ -258,8 +228,8 @@
 
                         {% if shopping_list.status == 'active' %}
                             <div class="shopping-item-actions">
-                                <button class="btn btn-sm btn-soft-neutral" type="button" data-bs-toggle="collapse" data-bs-target="#shopping-edit-item-{{ item.id }}" aria-expanded="false" title="Edytuj pozycję">
-                                    <i class="bi bi-pencil"></i>
+                                <button class="btn btn-sm btn-soft-neutral" type="button" data-bs-toggle="collapse" data-bs-target="#shopping-edit-item-{{ item.id }}" aria-expanded="false" title="Edytuj pozycję" aria-label="Edytuj pozycję: {{ item.name }}">
+                                    <i class="bi bi-pencil" aria-hidden="true"></i>
                                 </button>
                                 <form method="post" action="{% url 'cooking:delete-shopping-item' item.id %}" class="shopping-delete-form"
                                       data-partial="auto" data-optimistic="shopping-remove">
@@ -354,6 +324,46 @@
 
         // Wyszukiwarka w panelu spiżarni - to samo, co na telefonie.
         const pantryFilter = document.querySelector('[data-pantry-filter]');
+        const pantryToggle = document.querySelector('[data-shopping-pantry-toggle]');
+        const pantryPicker = document.getElementById('shopping-pantry-picker');
+        const pantryStatus = pantryPicker?.querySelector('[data-pantry-loading]');
+        let pantryRequest;
+        async function loadPantry() {
+            pantryRequest?.abort();
+            const controller = new AbortController();
+            pantryRequest = controller;
+            pantryStatus.hidden = false;
+            pantryStatus.textContent = 'Wczytywanie spiżarni…';
+            try {
+                const url = new URL(pantryPicker.dataset.pantrySource, window.location.href);
+                const response = await fetch(url, { signal: controller.signal });
+                if (!response.ok || response.redirected) throw new Error('Nie można pobrać spiżarni.');
+                const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+                const rows = doc.getElementById('shopping-pantry-rows');
+                if (!rows) throw new Error('Brak listy zapasów.');
+                if (controller.signal.aborted) return;
+                document.getElementById('shopping-pantry-rows').replaceWith(rows);
+                pantryPicker.dataset.loaded = '1';
+                pantryStatus.hidden = true;
+                pantryFilter.dispatchEvent(new Event('input'));
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                const fallback = document.createElement('a');
+                fallback.href = pantryToggle.href;
+                fallback.textContent = 'Otwórz spiżarnię';
+                pantryStatus.replaceChildren('Nie udało się odświeżyć zapasów. ', fallback);
+            }
+        }
+        pantryToggle?.addEventListener('click', (event) => {
+            if (!window.bootstrap?.Collapse || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            event.preventDefault();
+            const collapse = bootstrap.Collapse.getOrCreateInstance(pantryPicker, { toggle: false });
+            if (pantryPicker.classList.contains('collapsing')) return;
+            const show = !pantryPicker.classList.contains('show');
+            pantryToggle.setAttribute('aria-expanded', String(show));
+            collapse.toggle();
+            if (show && pantryPicker.dataset.loaded !== '1') loadPantry();
+        });
         if (pantryFilter) {
             const nothing = document.querySelector('[data-pantry-empty]');
             pantryFilter.addEventListener('input', () => {
@@ -365,9 +375,7 @@
                     row.classList.toggle('d-none', !match);
                     shown += match ? 1 : 0;
                 });
-                if (nothing) {
-                    nothing.classList.toggle('d-none', shown > 0);
-                }
+                if (nothing) nothing.classList.toggle('d-none', !needle || shown > 0);
             });
         }
 
@@ -382,8 +390,10 @@
                 }
                 syncQuantityStep(form);
             });
-            if (pantryFilter && pantryFilter.value) {
-                pantryFilter.dispatchEvent(new Event('input'));
+            if (pantryPicker?.classList.contains('show') || pantryPicker?.classList.contains('collapsing')) {
+                loadPantry();
+            } else if (pantryPicker) {
+                pantryPicker.dataset.loaded = '0';
             }
         });
 

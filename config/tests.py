@@ -45,6 +45,16 @@ class HomeSummaryTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn('summary', response.context)
 
+    def test_calendar_assets_only_on_pages_with_date_inputs(self):
+        for path in ('/', '/sport/', '/cooking/', '/cars/', '/finance/dashboard/'):
+            with self.subTest(path=path):
+                self.assertNotContains(self.client.get(path), 'vendor/flatpickr/')
+        for path in ('/finance/expenses/', '/finance/expenses/add/', '/finance/travel/add/', '/cars/add/'):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertContains(response, 'data-flatpickr="date"')
+                self.assertContains(response, 'flatpickr.min.js', count=1)
+
     def test_finance_month_without_investments(self):
         from decimal import Decimal
         from django.utils import timezone

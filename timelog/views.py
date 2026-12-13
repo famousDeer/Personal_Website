@@ -364,6 +364,7 @@ class CategoriesView(TimelogView):
     def get(self, request):
         return render(request, 'timelog/categories.html', {
             'categories': Category.objects.filter(user=request.user),
+            'editing': request.GET.get('edycja', ''),
             'value_choices': Category.VALUE_CHOICES,
             'auto_choices': Category.AUTO_CHOICES,
             'icon_groups': ICON_GROUPS,
@@ -412,6 +413,7 @@ class CategoriesView(TimelogView):
                 for position, item in enumerate(ordered):
                     if item.position != position:
                         Category.objects.filter(pk=item.pk).update(position=position)
+            return redirect(reverse('timelog:categories', query={'edycja': category.pk}, fragment=f'kategoria-{category.pk}'))
         elif action == 'archive':
             category.is_archived = not category.is_archived
             category.save(update_fields=['is_archived'])

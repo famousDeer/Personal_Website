@@ -4204,7 +4204,12 @@ class PantryProductToShoppingListTests(TestCase):
     # --- panel na stronie listy --------------------------------------------
 
     def test_detail_page_shows_the_pantry_panel(self):
-        response = self.client.get(reverse('cooking:shopping-list-detail', args=[self.list.id]))
+        url = reverse('cooking:shopping-list-detail', args=[self.list.id])
+        page = self.client.get(url)
+        self.assertContains(page, 'Dopisz z zapasów')
+        self.assertNotContains(page, 'data-pantry-name=')
+        self.assertContains(page, 'href="?zapasy=1#shopping-pantry-picker"')
+        response = self.client.get(url, {'zapasy': '1'})
 
         self.assertContains(response, 'Dopisz z zapasów')
         self.assertContains(response, 'Mąka')
@@ -4220,7 +4225,9 @@ class PantryProductToShoppingListTests(TestCase):
     def test_panel_marks_products_already_on_the_list(self):
         self.add_from_pantry(self.flour)
 
-        response = self.client.get(reverse('cooking:shopping-list-detail', args=[self.list.id]))
+        response = self.client.get(reverse('cooking:shopping-list-detail', args=[self.list.id]), {'fragment': 'zapasy'})
+        self.assertNotContains(response, 'shopping-summary')
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
 
         rows = {row['product'].name: row for row in response.context['pantry_rows']}
         self.assertTrue(rows['Mąka']['on_list'])

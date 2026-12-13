@@ -85,7 +85,7 @@
                                     <strong class="d-block text-truncate">{{ suggestion.name }}</strong>
                                     <span class="small text-muted d-block">
                                         <span class="shopping-picker-status is-{{ suggestion.status }}">{{ suggestion.status_label }}</span>
-                                        {{ suggestion.reason }}{% if suggestion.group %} · grupa: {{ suggestion.group.brand_names|join:", " }}{% endif %}
+                                        {{ suggestion.reason }}{% if suggestion.group %} · grupa: {{ suggestion.brand_names|join:", " }}{% endif %}
                                     </span>
                                     <span class="shopping-picker-on-list small" data-on-list-note hidden>
                                         <i class="bi bi-cart-check" aria-hidden="true"></i> już na tej liście – zostanie pominięty

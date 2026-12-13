@@ -225,7 +225,8 @@ class ShoppingItemUndoTests(UndoTestCase):
 
     def test_detail_page_marks_regions_for_background_updates(self):
         page = self.client.get(self.detail_url)
-        self.assertContains(page, 'data-partial-default="#shopping-summary, #shopping-complete, #shopping-items, #shopping-pantry-rows"')
+        self.assertContains(page, 'data-partial-default="#shopping-summary, #shopping-complete, #shopping-items"')
+        self.assertContains(page, 'data-pantry-source="?fragment=zapasy"')
         self.assertContains(page, f'id="shopping-item-{self.item.pk}"')
         self.assertContains(page, 'data-optimistic="shopping-toggle"')
         self.assertContains(page, 'data-confirm="Usunąć listę „Sobota”?"')
@@ -269,18 +270,23 @@ class PantryMovementReturnTests(UndoTestCase):
 
     def test_returns_to_the_same_view_filters_and_product(self):
         response = self.consume('/cooking/pantry/?widok=grupy&q=Jaj')
-        self.assertRedirects(response, f'/cooking/pantry/?widok=grupy&q=Jaj#product-{self.product.pk}',
+        self.assertRedirects(response, f'/cooking/pantry/?widok=grupy&q=Jaj#pantry-row-{self.product.pk}',
+                             fetch_redirect_response=False)
+
+    def test_tiles_return_to_the_card(self):
+        response = self.consume('/cooking/pantry/?uklad=kafelki')
+        self.assertRedirects(response, f'/cooking/pantry/?uklad=kafelki#product-{self.product.pk}',
                              fetch_redirect_response=False)
 
     def test_foreign_or_unrelated_next_falls_back_to_pantry(self):
         for value in ['https://evil.example/', '/finance/expenses/']:
             with self.subTest(value=value):
                 response = self.consume(value)
-                self.assertRedirects(response, f'/cooking/pantry/#product-{self.product.pk}',
+                self.assertRedirects(response, f'/cooking/pantry/#pantry-row-{self.product.pk}',
                                      fetch_redirect_response=False)
 
     def test_pantry_card_has_anchor_and_background_form(self):
-        page = self.client.get(reverse('cooking:pantry'))
+        page = self.client.get(reverse('cooking:pantry'), {'uklad': 'kafelki'})
         self.assertContains(page, f'id="product-{self.product.pk}"')
         self.assertContains(page, f'id="manual-{self.product.pk}"')
         self.assertContains(page, 'data-optimistic="pantry-movement"')

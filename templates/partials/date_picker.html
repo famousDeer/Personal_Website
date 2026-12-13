@@ -1,0 +1,16 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'vendor/flatpickr/flatpickr.min.css' %}">
+<script src="{% static 'vendor/flatpickr/flatpickr.min.js' %}" defer></script>
+<script src="{% static 'vendor/flatpickr/pl.js' %}" defer></script>
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        if (typeof flatpickr === 'undefined') return;
+        flatpickr('[data-flatpickr="date"]', {
+            locale: 'pl',
+            dateFormat: 'd.m.Y',
+            allowInput: true,
+            disableMobile: true,
+            monthSelectorType: 'static',
+        });
+    });
+</script>

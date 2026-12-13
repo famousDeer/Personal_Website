@@ -113,6 +113,12 @@ class DashboardComparisonTests(TestCase):
         self.assertEqual(response.context['changes'], {})
         self.assertNotContains(response, 'u-metric-delta')
 
+    def test_dashboard_does_not_create_month_while_browsing(self):
+        response = self.client.get(reverse('finance:dashboard'), {'month': '2040-04'})
+        self.assertContains(response, '<option value="2040-04" selected>')
+        self.assertEqual(response.context['total_expense'], 0)
+        self.assertFalse(Monthly.objects.filter(account=self.account, date=date(2040, 4, 1)).exists())
+
 
 class BrokerageDisclosureTests(TestCase):
     def setUp(self):

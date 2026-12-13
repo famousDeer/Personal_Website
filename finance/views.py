@@ -1454,8 +1454,10 @@ def _previous_month_totals(account, month_date, days_passed):
     month_complete = days_passed >= calendar.monthrange(month_date.year, month_date.month)[1]
     cutoff = previous_start.replace(day=last_day if month_complete else min(days_passed, last_day))
     expenses = Daily.objects.filter(account=account, month=previous_record, date__lte=cutoff)
-    investment = expenses.filter(category=INVESTMENT_CATEGORY).aggregate(total=Sum('cost'))['total'] or 0
-    spending = expenses.exclude(category=INVESTMENT_CATEGORY).aggregate(total=Sum('cost'))['total'] or 0
+    totals = expenses.aggregate(
+        investment=Sum('cost', filter=Q(category=INVESTMENT_CATEGORY)),
+        spending=Sum('cost', filter=~Q(category=INVESTMENT_CATEGORY)),
+    )
     income = Income.objects.filter(
         account=account, month=previous_record, date__lte=cutoff,
     ).aggregate(total=Sum('amount'))['total'] or 0
@@ -1463,7 +1465,7 @@ def _previous_month_totals(account, month_date, days_passed):
         label = f'vs {MONTH_ABBR[previous_start.month - 1]}'
     else:
         label = f'vs 1–{cutoff.day} {MONTH_ABBR[previous_start.month - 1]}'
-    return {'income': income, 'spending': spending, 'investment': investment, 'label': label}
+    return {'income': income, 'spending': totals['spending'] or 0, 'investment': totals['investment'] or 0, 'label': label}
 
 
 @method_decorator(login_required, name='dispatch')
@@ -1482,12 +1484,13 @@ class DashboardView(View):
         else:
             current_month_date = month_start(real_today)
 
-        available_months = Monthly.objects.filter(account=active_account).order_by('-date')
-        monthly_record, _ = get_or_create_monthly_record(
-            user=request.user,
-            account=active_account,
-            month_date=current_month_date,
-        )
+        available_months = list(Monthly.objects.filter(account=active_account).order_by('-date'))
+        monthly_record = next((month for month in available_months if month.date == current_month_date), None)
+        if monthly_record is None:
+            # Przeglądanie pustego miesiąca nie zapisuje go w historii budżetu.
+            monthly_record = Monthly(date=current_month_date)
+        expense_rows = Daily.objects.filter(account=active_account, month_id=monthly_record.pk)
+        income_records = Income.objects.filter(account=active_account, month_id=monthly_record.pk)
 
         days_in_month_count = calendar.monthrange(current_month_date.year, current_month_date.month)[1]
         if current_month_date.year == real_today.year and current_month_date.month == real_today.month:
@@ -1502,44 +1505,35 @@ class DashboardView(View):
         daily_investments_data = [0.0] * days_in_month_count
         daily_incomes_data = [0.0] * days_in_month_count
 
-        regular_daily_cost = (
-            Daily.objects
-            .filter(account=active_account, month=monthly_record)
-            .exclude(category=INVESTMENT_CATEGORY)
+        daily_cost = (
+            expense_rows
             .values('date')
-            .annotate(cost=Sum('cost'))
-            .order_by('-date')
-        )
-        investment_daily_cost = (
-            Daily.objects
-            .filter(account=active_account, month=monthly_record, category=INVESTMENT_CATEGORY)
-            .values('date')
-            .annotate(cost=Sum('cost'))
-            .order_by('-date')
+            .annotate(
+                regular=Sum('cost', filter=~Q(category=INVESTMENT_CATEGORY)),
+                investment=Sum('cost', filter=Q(category=INVESTMENT_CATEGORY)),
+            )
+            .order_by()
         )
         daily_incomes = (
-            Income.objects
-            .filter(account=active_account, month=monthly_record)
+            income_records
             .values('date')
             .annotate(income=Sum('amount'))
             .order_by('-date')
         )
 
-        for record in regular_daily_cost:
-            daily_expenses_data[record['date'].day - 1] = float(record['cost'] or 0.0)
-        for record in investment_daily_cost:
-            daily_investments_data[record['date'].day - 1] = float(record['cost'] or 0.0)
+        investment_total = Decimal('0')
+        for record in daily_cost:
+            day_index = record['date'].day - 1
+            daily_expenses_data[day_index] = float(record['regular'] or 0)
+            daily_investments_data[day_index] = float(record['investment'] or 0)
+            investment_total += record['investment'] or 0
         for record in daily_incomes:
             daily_incomes_data[record['date'].day - 1] = float(record['income'] or 0.0)
 
-        investment_total = (
-            Daily.objects.filter(account=active_account, month=monthly_record, category=INVESTMENT_CATEGORY)
-            .aggregate(Sum('cost'))['cost__sum'] or 0
-        )
         spending_total = monthly_record.total_expense - investment_total
 
         expenses_by_category = (
-            Daily.objects.filter(account=active_account, month=monthly_record)
+            expense_rows
             .exclude(category=INVESTMENT_CATEGORY)
             .values('category')
             .annotate(total=Sum('cost'))
@@ -1567,7 +1561,7 @@ class DashboardView(View):
             ]
 
         income_by_source = (
-            Income.objects.filter(account=active_account, month=monthly_record)
+            income_records
             .values('source')
             .annotate(total=Sum('amount'))
             .order_by('-total')
@@ -1576,16 +1570,9 @@ class DashboardView(View):
         income_amounts = [float(item['total']) for item in income_by_source]
         income_rows = _ranking_rows(income_sources, income_amounts)
         balance = monthly_record.total_income - monthly_record.total_expense
-        recent_incomes = Income.objects.filter(account=active_account, month=monthly_record).order_by('-date')[:5]
-        recent_expenses = Daily.objects.filter(
-            account=active_account,
-            month=monthly_record,
-        ).exclude(category=INVESTMENT_CATEGORY).order_by('-date')[:5]
-        recent_investments = Daily.objects.filter(
-            account=active_account,
-            month=monthly_record,
-            category=INVESTMENT_CATEGORY,
-        ).order_by('-date')[:5]
+        recent_incomes = income_records.order_by('-date')[:5]
+        recent_expenses = expense_rows.exclude(category=INVESTMENT_CATEGORY).order_by('-date')[:5]
+        recent_investments = expense_rows.filter(category=INVESTMENT_CATEGORY).order_by('-date')[:5]
 
         savings_rate = 0
         if monthly_record.total_income > 0:
@@ -1602,14 +1589,12 @@ class DashboardView(View):
             if normal_days:
                 adjusted_daily_avg = sum(normal_days) / len(normal_days)
 
-        if selected_cost_categories:
-            selected_category_total = Daily.objects.filter(
-                account=active_account,
-                month=monthly_record,
-                category__in=selected_cost_categories,
-            ).aggregate(Sum('cost'))['cost__sum'] or 0
-        else:
-            selected_category_total = 0
+        selected_category_total = sum(
+            (item['total'] for item in expenses_by_category if item['category'] in selected_cost_categories),
+            Decimal('0'),
+        )
+        if INVESTMENT_CATEGORY in selected_cost_categories:
+            selected_category_total += investment_total
 
         projected_expense = float(spending_total) + (adjusted_daily_avg * (days_in_month_count - days_passed))
 
@@ -1627,7 +1612,8 @@ class DashboardView(View):
         context = {
             'current_month': monthly_record.date,
             'current_month_filter': current_month_date.strftime('%Y-%m'),
-            'months': available_months,
+            'months': [month for month in available_months if month.date != month_start(real_today)],
+            'selected_empty_month': monthly_record.pk is None and current_month_date != month_start(real_today),
             'total_income': monthly_record.total_income,
             'total_expense': monthly_record.total_expense,
             'spending_total': spending_total,

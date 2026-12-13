@@ -14,3 +14,4 @@ Zależności: `finance.account_utils.ensure_personal_finance_account`, `finance.
 - `zl` – kwoty;
 - `undo_token`.
 `context_processors.account_access` jest w każdym szablonie. Testy: `accounts/tests.py`.
+Wspólny `base.html` nie ładuje kalendarza na każdej stronie. Szablony z `data-flatpickr="date"` dołączają `partials/date_picker.html` w bloku `date_picker`.

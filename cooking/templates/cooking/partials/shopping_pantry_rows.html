@@ -1,0 +1,41 @@
+{% load pantry_extras %}
+<div class="shopping-pantry-grid" id="shopping-pantry-rows" data-pantry-rows>
+    {% for row in pantry_rows %}
+        <div class="shopping-pantry-row {% if row.on_list %}is-on-list{% endif %}" data-pantry-name="{{ row.product.name|lower }}">
+            <div class="shopping-pantry-body">
+                <strong class="text-truncate">{{ row.product.name }}</strong>
+                <span>
+                    {{ row.product.current_quantity|qty }} {{ row.product.get_unit_display }}
+                    {% if row.product.tracks_packages and row.product.unit != 'szt' and row.product.unit != 'opak' %} · {{ row.product.current_package_count }} opak.{% endif %}
+                    {% if row.product.category %} · {{ row.product.category }}{% endif %}
+                    {% if row.group %} · <i class="bi bi-collection" aria-hidden="true"></i> {{ row.group.name }}{% endif %}
+                </span>
+            </div>
+
+            {% if row.product.stock_status == 'empty' %}
+                <span class="pantry-stock-badge is-empty">Brak</span>
+            {% elif row.product.stock_status == 'low' %}
+                <span class="pantry-stock-badge is-low">Niski stan</span>
+            {% else %}
+                <span class="pantry-stock-badge is-ok">W zapasie</span>
+            {% endif %}
+
+            {% if row.on_list %}
+                <span class="shopping-pantry-tag"><i class="bi bi-cart-check me-1"></i>na liście</span>
+            {% else %}
+                <form method="post" action="{% url 'cooking:add-pantry-product-to-shopping-list' shopping_list.id row.product.id %}"
+                      data-partial="auto">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ shopping_list_url }}">
+                    <button class="btn btn-sm btn-success shopping-pantry-add" type="submit"
+                            title="Dopisz do listy: {{ row.add_name }}">
+                        <i class="bi bi-cart-plus"></i>
+                        <span>{{ row.add_quantity|qty }} {{ row.add_unit_label }}</span>
+                    </button>
+                </form>
+            {% endif %}
+        </div>
+    {% empty %}
+        <p class="text-muted mb-0">Spiżarnia jest pusta. Produkty dodajesz w zakładce Spiżarnia.</p>
+    {% endfor %}
+</div>

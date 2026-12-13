@@ -1,6 +1,7 @@
 {% extends 'finance/index.html' %}
 
 {% block title %}Wydatki{% endblock %}
+{% block date_picker %}{% include 'partials/date_picker.html' %}{% endblock %}
 
 {% block content_finance %}
 {% load date_extras humanize %}
