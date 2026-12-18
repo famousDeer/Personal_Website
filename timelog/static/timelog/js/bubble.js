@@ -18,10 +18,14 @@
 
     var url = root.getAttribute('data-url');
     var czasUrl = root.getAttribute('data-czas-url');
+    var homeTimer = document.querySelector('[data-home-timer]');
+    var navActions = document.querySelector('.app-nav-actions');
+    var mobileNav = window.matchMedia('(max-width: 991.98px)');
     var PREFS_KEY = 'czas-dymek';
     var state = null;
     var open = false;
     var busy = false;
+    var revision = 0;
     var error = '';
     var prefs = loadPrefs();
 
@@ -72,7 +76,7 @@
             ? '<div class="tb-head-label">Teraz, od ' + esc(new Date(running.since).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })) + '</div>' +
               '<div class="tb-head-name">' + esc(running.name) + (running.note ? ' · ' + esc(running.note) : '') + '</div>'
             : '<div class="tb-head-label">Stoper stoi</div><div class="tb-head-name">Czym się zajmujesz?</div>';
-        var cats = state.categories.map(function (c) {
+        var cats = (state.categories || []).map(function (c) {
             var active = running && running.category === c.id;
             return '<button type="button" class="tb-cat' + (active ? ' is-running' : '') + '" data-tb-start="' + c.id + '"' +
                 ' style="--tl-color: var(--cat-' + c.color + ')"' + (active ? ' aria-pressed="true"' : '') + (busy ? ' disabled' : '') + '>' +
@@ -89,7 +93,7 @@
                 '<i class="bi bi-stop-fill" aria-hidden="true"></i> Stop</button>' : '') +
             '<a class="btn btn-sm btn-outline-secondary" href="' + esc(czasUrl) + '"><i class="bi bi-hourglass-split" aria-hidden="true"></i> Otwórz Czas</a></div>' +
             '<p class="tb-subtitle">' + (running ? 'Przełącz na' : 'Start') + '</p>' +
-            '<div class="tb-cats">' + cats + '</div>' +
+            (state.categories ? '<div class="tb-cats">' + cats + '</div>' : '<p role="status">Wczytywanie kategorii…</p>') +
             (error ? '<p class="tb-error" role="alert">' + esc(error) + '</p>' : '') +
             '<div class="tb-prefs">' +
             '<label><input type="checkbox" data-tb-pref="left"' + (prefs.left ? ' checked' : '') + '> Dymek po lewej stronie</label>' +
@@ -104,6 +108,7 @@
             return;
         }
         var running = state.running;
+        if (homeTimer) { homeTimer.textContent = running ? 'Teraz: ' + running.name : 'Stoper zatrzymany'; }
         root.hidden = !running && prefs.hideIdle && !open;
         document.body.classList.toggle('has-time-bubble', !root.hidden);
         root.classList.toggle('is-running', Boolean(running));
@@ -117,7 +122,11 @@
                   '<span class="tb-time" data-tb-time>' + clock(elapsed(), false) + '</span>'
                 : '<i class="bi bi-stopwatch" aria-hidden="true"></i>') +
             '</button>';
+        var focused = root.contains(document.activeElement);
         root.innerHTML = (open ? panelHtml() : '') + toggle;
+        if (focused && !busy) {
+            root.querySelector(open ? '.tb-actions > :first-child' : '[data-tb-toggle]').focus({ preventScroll: true });
+        }
     }
 
     function tick() {
@@ -130,16 +139,19 @@
     }
 
     function load() {
-        return fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' }, cache: 'no-store' })
+        if (busy) { return; }
+        var current = ++revision;
+        return fetch(open ? url : url + '?compact=1', { credentials: 'same-origin', headers: { Accept: 'application/json' }, cache: 'no-store' })
             .then(function (response) {
-                if (response.status === 401) { state = null; return null; }
                 return response.ok ? response.json() : null;
             })
             .then(function (data) {
-                if (data && data.ok) { state = data; }
+                if (current !== revision) { return; }
+                state = data && data.ok ? data : null;
                 render();
             })
             .catch(function () {
+                if (current !== revision) { return; }
                 // Bez połączenia (np. Sport z pamięci telefonu) stary stan by kłamał.
                 state = null;
                 render();
@@ -148,6 +160,7 @@
 
     function send(payload) {
         if (busy || !state) { return; }
+        revision += 1;
         busy = true;
         error = '';
         render();
@@ -165,12 +178,14 @@
                     open = false;
                 } else {
                     error = result[1].error || 'Nie udało się. Odśwież stronę i spróbuj jeszcze raz.';
+                    if (open && !state.categories) { load(); }
                 }
                 render();
             })
             .catch(function () {
                 busy = false;
                 error = 'Brak połączenia z serwerem.';
+                if (!state.categories) { state.categories = []; }
                 render();
             });
     }
@@ -218,8 +233,12 @@
         if (event.key === 'Escape') { close(true); }
     });
 
-    // Przyklejony pasek przycisków formularza: dymek staje nad nim.
     function lift() {
+        if (navActions && mobileNav.matches) {
+            if (root.nextElementSibling !== navActions) { navActions.before(root); }
+            return;
+        }
+        if (root.parentNode !== document.body) { document.body.appendChild(root); }
         var bar = document.querySelector('.u-form-actions');
         var height = 0;
         if (bar) {

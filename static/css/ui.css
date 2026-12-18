@@ -17,7 +17,7 @@
 
    Jeśli zwróci inną wartość niż poniżej, arkusz jest z cache. */
 :root {
-    --ui-build: "2026-09-25-a";
+    --ui-build: "2026-12-18-a";
 }
 
 /* --- Podstawa ---------------------------------------------------------- */
@@ -58,6 +58,17 @@ h1, h2, h3, h4, h5, h6 {
     max-width: var(--shell-max);
     margin-inline: auto;
     padding-inline: var(--sp-4);
+}
+
+.app-skip:focus {
+    position: fixed;
+    z-index: 1050;
+    top: var(--sp-2);
+    left: var(--sp-2);
+    padding: var(--sp-3);
+    background: var(--surface-1);
+    color: var(--ink-1);
+    border-radius: var(--r-sm);
 }
 
 .app-nav {
@@ -145,6 +156,13 @@ h1, h2, h3, h4, h5, h6 {
     gap: var(--sp-2);
     margin-left: auto;
 }
+
+.app-nav-actions .dropdown-menu {
+    width: min(17rem, calc(100vw - 2 * var(--sp-3)));
+    overflow-wrap: anywhere;
+}
+
+.app-nav-actions .dropdown-item { padding-block: 0.65rem; }
 
 .app-icon-btn {
     display: grid;
@@ -813,7 +831,7 @@ h1, h2, h3, h4, h5, h6 {
     transition: background-color var(--dur-fast) var(--ease);
 }
 
-.app-tab.is-active { color: var(--brand-600); }
+.app-tab.is-active { color: var(--brand-700); }
 .app-tab.is-active i { background: var(--brand-100); }
 
 :root[data-theme="dark"] .app-tab.is-active { color: var(--brand-300); }
@@ -823,11 +841,14 @@ h1, h2, h3, h4, h5, h6 {
     .app-tabbar { display: block; }
 
     /* Miejsce na pasek, żeby nie zasłaniał końca strony */
-    body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
+    body:has(.app-tabbar) { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
+    .app-icon-btn { width: 44px; height: 44px; }
+    html:has(.app-tabbar) { scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--sp-3)); }
 }
 
 @media (max-width: 359.98px) {
-    .app-tab { font-size: 0.625rem; }
+    .app-tabbar-inner { gap: 0; }
+    .app-tab { padding-inline: 0; font-size: 0.625rem; }
 }
 
 /* =========================================================================

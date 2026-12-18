@@ -1,10 +1,25 @@
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from finance.models import FinanceAccount
 
 User = get_user_model()
+
+
+@override_settings(ALLOW_PUBLIC_SIGNUP=False)
+class LoginPageTests(TestCase):
+    def test_signup_link_only_when_signup_available(self):
+        self.assertContains(self.client.get(reverse('login')), reverse('signup'))
+        User.objects.create_user(username='domownik')
+        self.assertNotContains(self.client.get(reverse('login')), reverse('signup'))
+        with self.settings(ALLOW_PUBLIC_SIGNUP=True):
+            self.assertContains(self.client.get(reverse('login')), reverse('signup'))
+
+    def test_invalid_login_retains_only_username(self):
+        response = self.client.post(reverse('login'), {'username': 'ola', 'password': 'prywatne-haslo'})
+        self.assertContains(response, 'value="ola"')
+        self.assertNotContains(response, 'prywatne-haslo')
 
 
 class SharedAccountEditTests(TestCase):

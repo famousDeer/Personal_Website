@@ -179,11 +179,10 @@ class BubbleView(View):
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
             return JsonResponse({'ok': False}, status=401)
-        services.ensure_categories(request.user)
         return super().dispatch(request, *args, **kwargs)
 
     def get(self, request):
-        return self.state(request)
+        return self.state(request, compact=request.GET.get('compact') == '1')
 
     def post(self, request):
         try:
@@ -205,11 +204,11 @@ class BubbleView(View):
             return JsonResponse({'ok': False, 'error': 'Nieznana akcja.'}, status=400)
         return self.state(request)
 
-    def state(self, request):
+    def state(self, request, *, compact=False):
         entry = services.running_entry(request.user)
         category = entry.category if entry else None
         previous = services.resume_target(entry)
-        response = JsonResponse({
+        data = {
             'ok': True,
             'csrfToken': get_token(request),
             'running': None if entry is None else {
@@ -219,11 +218,13 @@ class BubbleView(View):
                     'name': previous.category.name, 'icon': previous.category.icon, 'color': previous.category.color,
                 },
             },
-            'categories': [
-                {'id': c.pk, 'name': c.name, 'icon': c.icon, 'color': c.color}
-                for c in Category.objects.filter(user=request.user, is_archived=False)
-            ],
-        })
+        }
+        if not compact:
+            services.ensure_categories(request.user)
+            data['categories'] = list(Category.objects.filter(user=request.user, is_archived=False).values(
+                'id', 'name', 'icon', 'color',
+            ))
+        response = JsonResponse(data)
         response['Cache-Control'] = 'no-store'
         return response
 

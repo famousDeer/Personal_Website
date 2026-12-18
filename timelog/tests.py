@@ -347,6 +347,25 @@ class BubbleTests(TimelogTestCase):
     def test_needs_login(self):
         self.assertEqual(self.client.get(reverse('timelog:bubble')).status_code, 401)
 
+    def test_compact_bubble_skips_categories_until_panel_opens(self):
+        new_user = User.objects.create_user('domownik')
+        self.client.force_login(new_user)
+        url = reverse('timelog:bubble')
+        response = self.client.get(url, {'compact': '1'})
+        self.assertIsNone(response.json()['running'])
+        self.assertNotIn('categories', response.json())
+        self.assertEqual(response['Cache-Control'], 'no-store')
+        self.assertFalse(Category.objects.filter(user=new_user).exists())
+        self.assertTrue(self.client.get(url).json()['categories'])
+
+    def test_compact_bubble_keeps_current_timer(self):
+        self.client.force_login(self.user)
+        services.start_timer(self.user, self.work)
+        url = reverse('timelog:bubble')
+        state = self.client.get(url, {'compact': '1'}).json()
+        self.assertEqual(state['running'], self.client.get(url).json()['running'])
+        self.assertIn('csrfToken', state)
+
     def test_start_switch_and_stop_with_csrf(self):
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.user)

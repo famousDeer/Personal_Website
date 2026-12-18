@@ -40,6 +40,33 @@
     width: 100%;
 }
 
+.chore-assignees {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+}
+
+.chore-assignees label {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    max-width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-md);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.chore-assignees label:has(:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.chore-assignees input { flex: none; accent-color: var(--accent); }
+
 @media (max-width: 575.98px) {
     .chore-card {
         grid-template-columns: minmax(0, 1fr);

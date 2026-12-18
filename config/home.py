@@ -1,17 +1,14 @@
 """Stan modułów na stronie Start (`templates/home.html`).
 
-Każda funkcja zwraca gotowe zdanie do kafelka albo None - wtedy kafelek
-zostaje przy stałym opisie. Tylko kilka zliczających zapytań, bez zapisu:
-strona główna jest otwierana najczęściej.
+Podsumowania bez danych zostają przy stałym opisie modułu.
 """
 from datetime import timedelta
 
 from django.core.cache import cache
-from django.db.models import Sum
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 from django.utils.formats import date_format
 
-from accounts.templatetags.ui import pl, zl
 from cars.models import Cars
 from chores.models import Chore
 from cooking.models import PantryBatch, ShoppingList, ShoppingListItem
@@ -19,7 +16,7 @@ from cooking.services.pantry_batches import EAT_FIRST_DAYS
 from finance.account_utils import get_active_finance_account
 from finance.investment_funding import INVESTMENT_CATEGORY
 from finance.gem import build_gem_summary
-from finance.models import BrokerageAccount, Daily, Monthly
+from finance.models import BrokerageAccount, Monthly
 from habits.models import ActivitySettings, Workout
 from timelog import services as timelog_services
 from timelog.models import Category
@@ -32,7 +29,8 @@ GEM_CACHE_KEY = 'home-gem-signal'
 def home_summary(request):
     today = timezone.localdate()
     return {
-        'finance': ' · '.join(filter(None, [_finance(request, today), _gem(request.user)])) or None,
+        'finance': _finance(request, today),
+        'gem': _gem(request.user),
         'cars': _cars(request.user, today),
         'cooking': _cooking(today),
         'sport': _sport(request.user, today),
@@ -45,16 +43,16 @@ def home_summary(request):
 
 def _finance(request, today):
     account = get_active_finance_account(request)
-    monthly = Monthly.objects.filter(account=account, date=month_start(today)).first()
+    monthly = Monthly.objects.filter(account=account, date=month_start(today)).annotate(
+        invested=Sum('daily_entries__cost', default=0, filter=Q(
+            daily_entries__account=account, daily_entries__category=INVESTMENT_CATEGORY,
+        )),
+    ).first()
     if not monthly or not (monthly.total_expense or monthly.total_income):
         return None
     # Jak na panelu finansowym: inwestycje to nie wydatki na życie.
-    invested = (
-        Daily.objects.filter(account=account, month=monthly, category=INVESTMENT_CATEGORY)
-        .aggregate(total=Sum('cost'))['total'] or 0
-    )
     month_name = date_format(today, 'F').capitalize()
-    return f'{month_name}: wydatki {zl(monthly.total_expense - invested)} · przychody {zl(monthly.total_income)}'
+    return {'month': month_name, 'spending': monthly.total_expense - monthly.invested, 'income': monthly.total_income}
 
 
 def _gem(user):
@@ -73,7 +71,7 @@ def _gem(user):
 def _cars(user, today):
     soon = [
         (deadline['date'], f'{car.model}: {deadline["text"]}')
-        for car in Cars.objects.filter(user=user)
+        for car in Cars.objects.filter(user=user).only('model', 'insurance_until', 'inspection_until').order_by()
         for deadline in car.deadlines(today)
         if deadline['soon']
     ]
@@ -81,20 +79,18 @@ def _cars(user, today):
 
 
 def _cooking(today):
+    limit = today + timedelta(days=EAT_FIRST_DAYS)
     expiring = (
-        PantryBatch.objects
-        .filter(expires_on__lte=today + timedelta(days=EAT_FIRST_DAYS), quantity__gt=0)
-        .values('product').distinct().count()
+        PantryBatch.objects.filter(product__current_quantity__gt=0, quantity__gt=0)
+        .values('product_id', 'product__current_quantity')
+        .annotate(soon=Sum('quantity', filter=Q(expires_on__lte=limit), default=0),
+                  later=Sum('quantity', filter=Q(expires_on__gt=limit), default=0))
+        .filter(soon__gt=0, later__lt=F('product__current_quantity')).count()
     )
     to_buy = ShoppingListItem.objects.filter(
         shopping_list__status=ShoppingList.ACTIVE, is_purchased=False,
     ).count()
-    parts = []
-    if expiring:
-        parts.append(f'{pl(expiring, "produkt,produkty,produktów")} do zjedzenia najpierw')
-    if to_buy:
-        parts.append(f'{pl(to_buy, "pozycja,pozycje,pozycji")} do kupienia')
-    return ' · '.join(parts) or None
+    return {'expiring': expiring, 'to_buy': to_buy} if expiring or to_buy else None
 
 
 def _sport(user, today):
@@ -104,20 +100,18 @@ def _sport(user, today):
         .filter(user=user, is_deleted=False, date__gte=monday, date__lte=monday + timedelta(days=6))
         .values('date').distinct().count()
     )
-    settings = ActivitySettings.objects.filter(user=user).first()
-    if not settings and not days:
+    goal = ActivitySettings.objects.filter(user=user).values_list('weekly_goal', flat=True).first()
+    if goal is None and not days:
         return None
-    goal = settings.weekly_goal if settings else ActivitySettings._meta.get_field('weekly_goal').default
-    return f'W tym tygodniu {days} z {goal} dni z treningiem'
+    if goal is None:
+        goal = ActivitySettings._meta.get_field('weekly_goal').default
+    return {'days': days, 'goal': goal}
 
 
 def _timelog(user, today):
-    parts = []
-    running = timelog_services.running_entry(user)
-    if running:
-        parts.append(f'Teraz: {running.category.name}')
-    totals = timelog_services.day_data(user, today)['totals']
-    waste = sum(seconds for category, seconds in totals if category.value == Category.WASTE)
-    if waste >= 60:
-        parts.append(f'strata dziś {hm(waste)}')
-    return ' · '.join(parts) or None
+    data = timelog_services.day_data(user, today)
+    running = next((entry for entry in reversed(data['entries']) if entry.end is None), None)
+    waste = sum(seconds for category, seconds in data['totals'] if category.value == Category.WASTE)
+    if not running and waste < 60:
+        return None
+    return {'running': running.category.name if running else None, 'waste': hm(waste) if waste >= 60 else None}

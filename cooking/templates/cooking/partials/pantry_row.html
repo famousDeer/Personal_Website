@@ -7,7 +7,7 @@ Atrybuty data-* służą do filtrów i sortowania bez przeładowania.
 Kontekst: card (słownik z PantryListView), product = card.product.
 {% endcomment %}
 <li class="pt-row is-{{ card.level }}" id="pantry-row-{{ product.id }}" data-pantry-row="{{ product.id }}"
-    data-flags="{{ card.flags }}" data-group-id="{{ product.group_id|default_if_none:'' }}" data-category="{{ product.category|default:'Inne' }}" data-search="{{ card.search_text }}"
+    data-flags="{{ card.flags }}" data-group-id="{{ product.group_id|default_if_none:'' }}" data-category="{{ product.category|default:'Bez kategorii' }}" data-search="{{ card.search_text }}"
     data-name="{{ product.label|lower }}" data-days-left="{{ card.sort_days_left|unlocalize }}"
     data-expires="{{ card.sort_expires }}" data-buy="{{ card.sort_buy }}" data-last="{{ card.sort_last }}"
     data-usage="{{ card.sort_usage|unlocalize }}" data-price-change="{{ card.sort_price_change|unlocalize }}">

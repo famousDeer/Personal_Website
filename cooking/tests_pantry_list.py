@@ -10,7 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import PantryBatch, PantryProduct, ProductGroup, ReceiptAlias
+from .models import PantryBatch, PantryMovement, PantryProduct, ProductGroup, ReceiptAlias
 from .services.pantry_batches import add_batch
 
 
@@ -118,6 +118,19 @@ class PantryListTests(TestCase):
         self.assertEqual(set(self._rows(self.client.get(url, {'status': 'undated'}))), {self.milk.pk})
         self.assertEqual(set(self._rows(self.client.get(url, {'status': 'nobarcode'}))), {self.milk.pk})
 
+    def test_in_stock_matches_visible_row_flags(self):
+        url = reverse('cooking:pantry')
+        available = {pk for pk, flags in self._rows(self.client.get(url)).items() if 'ok' in flags.split()}
+        self.assertNotIn(self.yogurt.pk, available)
+        self.assertEqual(set(self._rows(self.client.get(url, {'status': 'ok'}))), available)
+
+    def test_uncategorized_filter_uses_displayed_category(self):
+        PantryProduct.objects.filter(pk=self.rice.pk).update(category='')
+        page = self.client.get(reverse('cooking:pantry'), {'category': 'Bez kategorii'})
+        self.assertEqual(set(self._rows(page)), {self.rice.pk})
+        self.assertContains(page, 'data-category="Bez kategorii"')
+        self.assertContains(page, 'data-server-clear')
+
     def test_filter_without_brand_and_show_group_on_list(self):
         group = ProductGroup.objects.create(name='Jogurty naturalne')
         PantryProduct.objects.filter(pk=self.yogurt.pk).update(brand='Pilos', group=group)
@@ -222,3 +235,17 @@ class PantryListTests(TestCase):
         self.assertEqual(len(batch_queries), 1)
         self.assertTrue(batch_queries[0].lstrip().startswith('SELECT'))
         self.assertEqual(self.yogurt.batches.get().quantity, Decimal('400'))
+
+    def test_pantry_reads_shopping_dates_once_and_keeps_both_windows(self):
+        from .views import household_shopping_pattern
+
+        for days in (0, 3, 6, 9, 98, 105, 112, 119, 126, 133, 140, 147, 147):
+            PantryMovement.objects.create(product=self.rice, movement_type=PantryMovement.PURCHASE,
+                                          quantity=1, occurred_on=self.in_days(-days))
+        today = timezone.localdate()
+        with self.assertNumQueries(1):
+            self.assertEqual(household_shopping_pattern(today), (today.weekday(), 3))
+        with CaptureQueriesContext(connection) as queries:
+            self.client.get(reverse('cooking:pantry'))
+        movements = [query['sql'] for query in queries if 'FROM "pantry_movements"' in query['sql']]
+        self.assertEqual(len(movements), 3)

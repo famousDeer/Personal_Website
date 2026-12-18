@@ -1,9 +1,8 @@
 /* Czas – style ładowane na każdej stronie (templates/base.html): pływający
    dymek stopera (timelog/js/bubble.js) i własne ikony kategorii.
 
-   Dymek siedzi przy prawej krawędzi tuż nad dolną nawigacją (na komputerze
-   w prawym dolnym rogu) - tam kciuk go sięga, a treść strony zwykle jest
-   pusta. Nad przyklejonym paskiem przycisków formularza (.u-form-actions)
+   Na telefonie stoper jest w nagłówku, na komputerze w dolnym rogu.
+   Nad przyklejonym paskiem przycisków formularza (.u-form-actions)
    podnosi się o jego wysokość (--tb-lift). Okienka Bootstrapa, dolna
    nawigacja i dymki „Cofnij” leżą nad nim. */
 
@@ -28,12 +27,9 @@
     align-items: flex-start;
 }
 
-@media (max-width: 991.98px) {
-    .tb { bottom: calc(var(--tabbar-h) + var(--sp-3) + env(safe-area-inset-bottom, 0px) + var(--tb-lift)); }
+@media (min-width: 992px) {
+    body.has-time-bubble .page-content { padding-bottom: 56px; }
 }
-
-/* Miejsce pod treścią: ostatni element strony da się przewinąć nad dymek. */
-body.has-time-bubble .page-content { padding-bottom: 56px; }
 
 /* Przycisk: stoi = małe szare kółko, biegnie = pigułka w kolorze kategorii z czasem. */
 .tb-toggle {
@@ -93,6 +89,29 @@ body.has-time-bubble .page-content { padding-bottom: 56px; }
     color: var(--ink-2);
 }
 
+@media (max-width: 991.98px) {
+    .app-nav-inner { gap: var(--sp-2); }
+    .app-nav-inner > .tb { position: static; }
+    .tb:not(.is-left) { margin-left: auto; }
+    .tb:not([hidden], .is-left) + .app-nav-actions { margin-left: 0; }
+    .tb-toggle { box-shadow: none; }
+    .tb-panel {
+        position: absolute;
+        top: calc(100% + var(--sp-2));
+        right: var(--sp-3);
+        max-height: min(520px, calc(100dvh - var(--nav-h) - var(--tabbar-h) - var(--sp-5) - env(safe-area-inset-bottom)));
+        overscroll-behavior: contain;
+    }
+    .tb.is-left .tb-panel { right: auto; left: var(--sp-3); }
+}
+
+@media (max-width: 389.98px) {
+    .app-nav-inner { padding-inline: var(--sp-2); }
+    .tb.is-running .tb-toggle { padding-inline: var(--sp-2); }
+    .tb-pulse { display: none; }
+    .tb-time { font-size: var(--fs-caption); white-space: nowrap; }
+}
+
 .tb-head { display: flex; align-items: center; gap: var(--sp-3); }
 
 .tb-head-icon {
@@ -120,9 +139,10 @@ body.has-time-bubble .page-content { padding-bottom: 56px; }
 
 .tb-subtitle { margin: 0 0 var(--sp-2); font-size: var(--fs-caption); font-weight: 650; color: var(--ink-3); }
 
-.tb-cats { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-1); }
+.tb-cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-1); }
 
 .tb-cat {
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     gap: 0.4rem;

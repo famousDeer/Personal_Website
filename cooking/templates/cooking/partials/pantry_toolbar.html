@@ -5,20 +5,25 @@ grupowanie i układ (pantry-list.js). Bez JavaScriptu to zwykły formularz GET
 (q, status, category), który filtruje po stronie serwera.
 {% endcomment %}
 <form method="get" class="pt-toolbar" data-pantry-toolbar role="search">
+    {% if pantry_layout == 'tiles' %}<input type="hidden" name="uklad" value="kafelki">{% endif %}
     <div class="pt-toolbar-row">
         <label class="pt-search">
             <i class="bi bi-search" aria-hidden="true"></i>
             <span class="visually-hidden">Szukaj w spiżarni</span>
-            <input type="search" name="q" value="{{ current_search }}" placeholder="Szukaj: nazwa, marka, kod, skrót z paragonu"
+            <input type="search" name="q" value="{{ current_search }}" placeholder="Szukaj produktu" title="Nazwa, marka, kod lub skrót z paragonu"
                    autocomplete="off" data-filter-search>
         </label>
+        <button type="button" class="btn btn-primary d-md-none pt-scan" data-bs-toggle="modal"
+                data-bs-target="#pantryScannerModal" data-open-scanner aria-label="Uruchom skaner produktów">
+            <i class="bi bi-upc-scan" aria-hidden="true"></i> Skanuj
+        </button>
     </div>
     <div class="pt-chips" role="group" aria-label="Szybkie filtry">
         <button type="submit" name="status" value="" class="pt-chip{% if not current_status %} is-active{% endif %}" data-filter-status="">Wszystko</button>
         <button type="submit" name="status" value="empty" class="pt-chip{% if current_status == 'empty' %} is-active{% endif %}" data-filter-status="empty">Brak</button>
         <button type="submit" name="status" value="nobrand" class="pt-chip{% if current_status == 'nobrand' %} is-active{% endif %}" data-filter-status="nobrand">Bez marki</button>
         <button type="submit" name="status" value="low" class="pt-chip{% if current_status == 'low' %} is-active{% endif %}" data-filter-status="buy">Do kupienia</button>
-        <button type="button" class="pt-chip" data-filter-status="expiring">Kończy się termin</button>
+        <button type="submit" name="status" value="expiring" class="pt-chip{% if current_status == 'expiring' %} is-active{% endif %}" data-filter-status="expiring">Kończy się termin</button>
     </div>
     <div class="pt-filterbar">
     <details class="pt-filters" data-filter-panel{% if current_category or current_status == 'undated' or current_status == 'nobarcode' or current_status == 'ok' or current_status == 'jednorazowe' %} open{% endif %}>
@@ -41,8 +46,8 @@ grupowanie i układ (pantry-list.js). Bez JavaScriptu to zwykły formularz GET
         {% include 'cooking/partials/pantry_layout.html' %}
         </div>
         <div class="pt-chips" role="group" aria-label="Pozostałe stany">
-        <button type="button" class="pt-chip" data-filter-status="undated">Bez terminu</button>
-        <button type="button" class="pt-chip" data-filter-status="nobarcode">Bez kodu</button>
+        <button type="submit" name="status" value="undated" class="pt-chip{% if current_status == 'undated' %} is-active{% endif %}" data-filter-status="undated">Bez terminu</button>
+        <button type="submit" name="status" value="nobarcode" class="pt-chip{% if current_status == 'nobarcode' %} is-active{% endif %}" data-filter-status="nobarcode">Bez kodu</button>
         <button type="submit" name="status" value="ok" class="pt-chip{% if current_status == 'ok' %} is-active{% endif %}" data-filter-status="ok">W zapasie</button>
         <button type="submit" name="status" value="jednorazowe" class="pt-chip{% if current_status == 'jednorazowe' %} is-active{% endif %}" data-filter-status="oneoff">Nie kupuję ponownie</button>
         </div>
@@ -58,8 +63,11 @@ grupowanie i układ (pantry-list.js). Bez JavaScriptu to zwykły formularz GET
     </details>
     <div class="pt-toolbar-foot">
         <span class="pt-result" data-filter-result aria-live="polite">{{ product_count }} {{ product_count|pl:"produkt,produkty,produktów" }}</span>
+        {% if filters_active %}
+        <a class="pt-clear" href="{% url 'cooking:pantry' %}{% if pantry_layout == 'tiles' %}?uklad=kafelki{% endif %}" data-server-clear><i class="bi bi-x-lg" aria-hidden="true"></i> Wyczyść filtry</a>
+        {% else %}
         <button type="button" class="pt-clear" data-filter-clear hidden><i class="bi bi-x-lg" aria-hidden="true"></i> Wyczyść filtry</button>
-        {% if filters_active %}<a class="pt-clear" href="{% url 'cooking:pantry' %}" data-server-clear><i class="bi bi-x-lg" aria-hidden="true"></i> Wyczyść</a>{% endif %}
+        {% endif %}
     </div>
     </div>
 </form>

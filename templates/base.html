@@ -20,7 +20,7 @@
          [document.querySelector('meta[name=app-build]').content,
           getComputedStyle(document.documentElement).getPropertyValue('--ui-build')]
     {% endcomment %}
-    <meta name="app-build" content="2026-09-26-a">
+    <meta name="app-build" content="2026-12-18-a">
 
     <title>{% block title %}Finanse{% endblock %}</title>
 
@@ -66,6 +66,7 @@
     {% block extra_css %}{% endblock %}
 </head>
 <body>
+<a class="app-skip visually-hidden-focusable" href="#app-main">Przejdź do treści</a>
 
 <header class="app-nav">
     <div class="app-nav-inner">
@@ -87,7 +88,7 @@
            kliknięty moduł (data-segmented, static/js/app-actions.js). {% endcomment %}
         <nav class="app-nav-links d-none d-lg-flex" aria-label="Główna nawigacja" data-segmented>
             {% with ns=request.resolver_match.namespace url_name=request.resolver_match.url_name %}
-            {% url 'index' as home_url %}{% url 'finance:dashboard' as finance_url %}{% url 'cooking:index' as cooking_url %}{% url 'cars:garage' as cars_url %}
+            {% url 'index' as home_url %}{% url 'finance:dashboard' as finance_url %}{% url 'cooking:index' as cooking_url %}{% url 'cars:garage' as cars_url %}{% url 'sport:index' as sport_url %}{% url 'timelog:index' as timelog_url %}{% url 'chores:index' as chores_url %}
             <a class="app-nav-link {% if request.path == home_url %}is-active{% endif %}" href="{{ home_url }}"
                {% if request.path == home_url %}aria-current="page"{% endif %}>
                 <i class="bi bi-house-door-fill" aria-hidden="true"></i> Start
@@ -104,16 +105,16 @@
                {% if request.path == cars_url %}aria-current="page"{% elif ns == 'cars' %}aria-current="true"{% endif %}>
                 <i class="bi bi-car-front-fill" aria-hidden="true"></i> Garaż
             </a>
-            <a class="app-nav-link {% if ns == 'sport' %}is-active{% endif %}" href="{% url 'sport:index' %}"
-               {% if ns == 'sport' %}aria-current="true"{% endif %}>
+            <a class="app-nav-link {% if ns == 'sport' %}is-active{% endif %}" href="{{ sport_url }}"
+               {% if request.path == sport_url %}aria-current="page"{% elif ns == 'sport' %}aria-current="true"{% endif %}>
                 <i class="bi bi-activity" aria-hidden="true"></i> Sport
             </a>
-            <a class="app-nav-link {% if ns == 'timelog' %}is-active{% endif %}" href="{% url 'timelog:index' %}"
-               {% if ns == 'timelog' %}aria-current="true"{% endif %}>
+            <a class="app-nav-link {% if ns == 'timelog' %}is-active{% endif %}" href="{{ timelog_url }}"
+               {% if request.path == timelog_url %}aria-current="page"{% elif ns == 'timelog' %}aria-current="true"{% endif %}>
                 <i class="bi bi-hourglass-split" aria-hidden="true"></i> Czas
             </a>
-            <a class="app-nav-link {% if ns == 'chores' %}is-active{% endif %}" href="{% url 'chores:index' %}"
-               {% if ns == 'chores' %}aria-current="true"{% endif %}>
+            <a class="app-nav-link {% if ns == 'chores' %}is-active{% endif %}" href="{{ chores_url }}"
+               {% if request.path == chores_url %}aria-current="page"{% elif ns == 'chores' %}aria-current="true"{% endif %}>
                 <i class="bi bi-list-check" aria-hidden="true"></i> Zadania
             </a>
             {% endwith %}
@@ -146,9 +147,9 @@
                         </li>
                     </ul>
                 </div>
-            {% else %}
+            {% elif request.resolver_match.url_name != 'login' %}
                 <a class="u-btn u-btn-ghost" href="{% url 'login' %}">Zaloguj</a>
-                {% if public_signup_enabled %}
+                {% if request.resolver_match.url_name != 'signup' and public_signup_enabled %}
                     <a class="u-btn u-btn-primary d-none d-sm-inline-flex" href="{% url 'signup' %}">Rejestracja</a>
                 {% endif %}
             {% endif %}
@@ -156,7 +157,7 @@
     </div>
 </header>
 
-<main class="app-shell my-4 page-content">
+<main class="app-shell my-4 page-content" id="app-main" tabindex="-1">
     {% if messages %}
         {% for message in messages %}
             {% if 'undo' not in message.extra_tags %}

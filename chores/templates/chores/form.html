@@ -1,7 +1,11 @@
 {% extends 'base.html' %}
-{% load ui %}
+{% load static ui %}
 
 {% block title %}{% if chore %}Edytuj zadanie{% else %}Dodaj zadanie{% endif %}{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'chores/css/list.css' %}">
+{% endblock %}
 
 {% block content %}
 {% if chore %}
@@ -19,7 +23,7 @@
                 <fieldset class="mb-3"{% if field.help_text %} aria-describedby="{{ field.auto_id }}_helptext"{% endif %}>
                     {{ field.legend_tag }}
                     {{ field.errors }}
-                    <div class="d-flex flex-wrap gap-3">
+                    <div class="chore-assignees">
                         {% for choice in field %}{{ choice }}{% endfor %}
                     </div>
                     {% if field.help_text %}<div class="form-text" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</div>{% endif %}

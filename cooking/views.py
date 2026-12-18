@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from django.contrib import messages
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Max, Prefetch, Q, Sum
+from django.db.models import Count, Max, Q
 from django.http import FileResponse, Http404, JsonResponse, QueryDict
 from django.urls import reverse
 from django.utils.cache import patch_vary_headers
@@ -79,6 +79,7 @@ from .services.polish import completion_message, polish_count, polish_number
 from .services.receipt_prices import barcode_link_candidates, price_summaries
 from .services.receipts import assign_barcode
 from .services.pantry_batches import (
+    EAT_FIRST_DAYS,
     add_batch, change_batch_expiry, convert_batch_quantities, date_undated_stock, expiry_category_names, expiry_overview,
     parse_expiry, quick_dates, reconcile, requires_expiry,
 )
@@ -267,31 +268,35 @@ def parse_scan_count(value, default=1):
     return count
 
 
-def get_household_typical_shopping_weekday():
-    purchase_dates = PantryMovement.objects.filter(
+def household_shopping_pattern(today):
+    """Dzień tygodnia z półrocza i odstęp między zakupami z ostatnich 90 dni."""
+    purchase_dates = list(PantryMovement.objects.filter(
         movement_type=PantryMovement.PURCHASE,
-        occurred_on__gte=timezone.localdate() - timedelta(days=180),
-    ).values_list('occurred_on', flat=True).distinct()
-    return infer_typical_shopping_weekday(purchase_dates)
-
-
-def get_household_shopping_interval():
-    """Co ile dni dom robi zakupy (z dni zakupów w ostatnich 90 dniach)."""
-    purchase_dates = PantryMovement.objects.filter(
-        movement_type=PantryMovement.PURCHASE,
-        occurred_on__gte=timezone.localdate() - timedelta(days=90),
-    ).values_list('occurred_on', flat=True).distinct()
-    return infer_shopping_interval(purchase_dates)
-
-
-def pantry_forecast_movements_prefetch(today):
-    return Prefetch(
-        'movements',
-        queryset=PantryMovement.objects.filter(
-            occurred_on__gte=today - timedelta(days=HISTORY_DAYS - 1),
-        ).order_by('occurred_on', 'created_at'),
-        to_attr='forecast_movements',
+        occurred_on__gte=today - timedelta(days=180),
+    ).order_by().values_list('occurred_on', flat=True).distinct())
+    recent = today - timedelta(days=90)
+    return infer_typical_shopping_weekday(purchase_dates), infer_shopping_interval(
+        day for day in purchase_dates if day >= recent
     )
+
+
+def get_household_typical_shopping_weekday():
+    return household_shopping_pattern(timezone.localdate())[0]
+
+
+def load_forecast_movements(products, today):
+    """Tylko dane do prognozy, bez budowania modelu dla każdego ruchu."""
+    by_id = {product.pk: product for product in products}
+    for product in products:
+        product.forecast_movements = []
+    movements = PantryMovement.objects.filter(
+        product_id__in=by_id,
+        occurred_on__gte=today - timedelta(days=HISTORY_DAYS - 1),
+    ).order_by('occurred_on', 'created_at').values_list(
+        'product_id', 'movement_type', 'occurred_on', 'quantity', 'package_count', named=True,
+    )
+    for movement in movements.iterator():
+        by_id[movement.product_id].forecast_movements.append(movement)
 
 
 LEARNING_NOTE = 'prognoza się uczy, ilość = minimum'
@@ -322,12 +327,10 @@ def build_shopping_suggestions():
     """
     today = timezone.localdate()
     suggestions = []
-    shopping_weekday = get_household_typical_shopping_weekday()
-    review_days = get_household_shopping_interval()
+    shopping_weekday, review_days = household_shopping_pattern(today)
 
-    products = list(PantryProduct.objects.select_related('group').prefetch_related(
-        pantry_forecast_movements_prefetch(today),
-    ))
+    products = list(PantryProduct.objects.select_related('group'))
+    load_forecast_movements(products, today)
     loose = [product for product in products if not product.group_id]
     grouped = defaultdict(list)
     for product in products:
@@ -841,7 +844,7 @@ def pantry_row_context(product, card, batches, undated, last_purchase, receipt_n
         flags.append('low')
     if card['needs_restock']:
         flags.append('buy')
-    if expires_in is not None and expires_in <= 3:
+    if expires_in is not None and expires_in <= EAT_FIRST_DAYS:
         flags.append('expiring')
     if expires_in is not None and expires_in < 0:
         flags.append('expired')
@@ -911,10 +914,10 @@ class PantryListView(LoginRequiredMixin, View):
             scope = Q(group_id=target.group_id) if target.group_id else Q(pk=target.pk)
         else:
             scope = Q()
-        all_products = list(PantryProduct.objects.select_related('group').prefetch_related(
-            'group__products',
-            pantry_forecast_movements_prefetch(today),
-        ).filter(scope))
+        stock = PantryProduct.objects.select_related('group').filter(scope)
+        if view_mode == 'grupy':
+            stock = stock.prefetch_related('group__products')
+        all_products = list(stock)
         search_query = '' if detail_only else request.GET.get('q', '').strip()
         status_filter = '' if detail_only else request.GET.get('status', '').strip()
         category_filter = '' if detail_only else request.GET.get('category', '').strip()
@@ -929,9 +932,10 @@ class PantryListView(LoginRequiredMixin, View):
                 or normalized_search in product.barcode.casefold()
             ]
         if category_filter:
-            products = [product for product in products if product.category == category_filter]
+            products = [product for product in products if (product.category or 'Bez kategorii') == category_filter]
 
         visible_products = [p for p in products if not detail_only or p.pk == product_id]
+        load_forecast_movements(visible_products, today)
         card_ids = None if updated_ids is None else set(updated_ids)
         if card_ids is not None:
             group_ids = {p.group_id for p in all_products if p.pk in card_ids and p.group_id}
@@ -947,12 +951,12 @@ class PantryListView(LoginRequiredMixin, View):
         }
 
         product_cards = []
-        shopping_weekday = get_household_typical_shopping_weekday()
+        shopping_weekday, review_days = household_shopping_pattern(today)
         forecasts = forecast_pantry_products(
             visible_products,
             today=today,
             shopping_weekday=shopping_weekday,
-            review_days=get_household_shopping_interval(),
+            review_days=review_days,
         )
 
         # Marka w grupie z zapasem nie jest brakiem - tak samo liczy lista zakupów.
@@ -969,7 +973,8 @@ class PantryListView(LoginRequiredMixin, View):
             return group_packages.get(product.group_id, 0) > product.group.minimum_packages
 
         prices = price_summaries([product.pk for product in detailed_products])
-        expiry = expiry_overview(all_products)
+        expiry_names = expiry_category_names()
+        expiry = expiry_overview(all_products, names=expiry_names)
         batches_by_product = expiry.batches_by_product
         undated_ids = {product.pk for product in expiry.missing}
         last_purchase = dict(
@@ -1020,11 +1025,9 @@ class PantryListView(LoginRequiredMixin, View):
             ))
             if status_filter == 'low':
                 matches_status = needs_restock
-            elif status_filter == 'ok':
-                matches_status = not needs_restock
             elif status_filter == 'jednorazowe':
                 matches_status = product.skips_restock
-            elif status_filter in ('expiring', 'undated', 'nobarcode', 'nobrand'):
+            elif status_filter in ('ok', 'expiring', 'undated', 'nobarcode', 'nobrand'):
                 matches_status = status_filter in card['flags'].split()
             else:
                 matches_status = not status_filter or product.stock_status == status_filter
@@ -1070,12 +1073,6 @@ class PantryListView(LoginRequiredMixin, View):
             response['Cache-Control'] = 'no-store'
             return response
 
-        movement_stats = PantryMovement.objects.aggregate(
-            total_consumed=Sum('quantity', filter=Q(movement_type=PantryMovement.CONSUME)),
-            total_restocked=Sum('quantity', filter=Q(movement_type=PantryMovement.PURCHASE)),
-            movement_count=Count('id'),
-        )
-
         loose_products = [
             product for product in all_products if not product.group_id
         ]
@@ -1094,7 +1091,6 @@ class PantryListView(LoginRequiredMixin, View):
             # byłyby tylko szumem.
             'proposals': suggest_groups(loose_products) if view_mode == 'grupy' else [],
             'loose_products': sorted(loose_products, key=lambda item: item.name) if view_mode == 'grupy' else [],
-            'categories': category_names(),
             'units': PantryProduct.UNIT_CHOICES,
             'current_search': search_query,
             'current_status': status_filter,
@@ -1103,20 +1099,10 @@ class PantryListView(LoginRequiredMixin, View):
             'has_any_products': bool(all_products),
             'filters_active': bool(search_query or status_filter or category_filter),
             'low_stock_count': sum(1 for card in product_cards if card['needs_restock']),
-            'total_current_quantity': sum(
-                (card['product'].current_quantity for card in product_cards),
-                Decimal('0'),
-            ),
-            'total_package_count': sum(
-                card['product'].current_package_count for card in product_cards
-            ),
-            'total_consumed': movement_stats['total_consumed'] or Decimal('0'),
-            'total_restocked': movement_stats['total_restocked'] or Decimal('0'),
-            'movement_count': movement_stats['movement_count'] or 0,
             'expiry': expiry,
             'today_counts': today_counts,
             'quick_dates': quick_dates(today),
-            'expiry_category_names': sorted(expiry_category_names()),
+            'expiry_category_names': sorted(expiry_names),
             'scanner_auto_action_enabled': PANTRY_SCANNER_AUTO_ACTION_ENABLED,
             'scanner_auto_action_timeout_seconds': max(
                 1,

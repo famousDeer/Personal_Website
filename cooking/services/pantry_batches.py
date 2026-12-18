@@ -174,8 +174,9 @@ def product_batches(products):
     return grouped
 
 
-def expiry_overview(products=None) -> ExpiryOverview:
-    names = expiry_category_names()
+def expiry_overview(products=None, *, names=None) -> ExpiryOverview:
+    if names is None:
+        names = expiry_category_names()
     products = list(products if products is not None else PantryProduct.objects.all())
     grouped = product_batches(products)
     limit = timezone.localdate() + timedelta(days=EAT_FIRST_DAYS)

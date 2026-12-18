@@ -15,9 +15,9 @@
    pusty, żeby szablony, które go nadpisują, dalej działały. {% endcomment %}
 {% block cooking_editor_assets %}{% endblock %}
 {% block content_cooking %}
-{% page_head title="Kuchnia" eyebrow="Kuchnia" icon="bi-egg-fried" sub="Spiżarnia, listy zakupów, przepisy i gotowanie w jednym miejscu." %}{% endpage_head %}
+{% page_head title="Kuchnia" icon="bi-egg-fried" %}{% endpage_head %}
 
-<div class="u-tile-grid animate-fade-in-up">
+<div class="u-tile-grid is-3 animate-fade-in-up">
     <a href="{% url 'cooking:pantry' %}" class="u-tile">
         <span class="u-tile-icon"><i class="bi bi-box-seam"></i></span>
         <span class="u-tile-body">
@@ -31,6 +31,14 @@
         <span class="u-tile-body">
             <span class="u-tile-title">Listy zakupów</span>
             <span class="u-tile-text">Ręczne listy i automatyczne uzupełnienia ze spiżarni.</span>
+        </span>
+        <i class="bi bi-chevron-right u-tile-arrow"></i>
+    </a>
+    <a href="{% url 'cooking:receipts' %}" class="u-tile">
+        <span class="u-tile-icon"><i class="bi bi-receipt"></i></span>
+        <span class="u-tile-body">
+            <span class="u-tile-title">Paragony</span>
+            <span class="u-tile-text">Wczytaj paragon i sprawdź produkty, ceny oraz rabaty.</span>
         </span>
         <i class="bi bi-chevron-right u-tile-arrow"></i>
     </a>

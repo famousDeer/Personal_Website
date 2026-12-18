@@ -5,106 +5,88 @@
 
 {% block content %}
 {% if user.is_authenticated %}
-{% page_head title="Dzień dobry, "|add:user.username eyebrow="Panel domowy" icon="bi-house-heart" sub="Finanse, kuchnia, garaż, sport, czas i zadania w jednym miejscu." %}{% endpage_head %}
-
-<div class="u-quick-actions">
-    <a href="{% url 'finance:add_expense' %}" class="btn u-btn-expense">
-        <i class="bi bi-dash-circle"></i> Wydatek
-    </a>
-    <a href="{% url 'finance:add_income' %}" class="btn u-btn-income">
-        <i class="bi bi-plus-circle"></i> Przychód
-    </a>
-    <a href="{% url 'cooking:shopping-list' %}" class="btn btn-outline-secondary">
-        <i class="bi bi-cart-check"></i> Zakupy
-    </a>
-    <a href="{% url 'cooking:add-recipe' %}" class="btn btn-outline-secondary">
-        <i class="bi bi-journal-plus"></i> Przepis
-    </a>
-    <a href="{% url 'timelog:index' %}" class="btn btn-outline-secondary">
-        <i class="bi bi-stopwatch"></i> Stoper
-    </a>
-</div>
-<section class="home-today u-card u-card-pad mb-4" aria-labelledby="home-today-title">
-    <div class="u-section-head"><h2 class="u-section-title" id="home-today-title">Na dziś</h2></div>
-    <div class="home-today-grid">
-        {% if summary.cooking %}<a href="{% url 'cooking:pantry' %}" class="home-today-item"><i class="bi bi-basket" aria-hidden="true"></i><span><strong>Kuchnia</strong><span>{{ summary.cooking }}</span></span></a>{% endif %}
-        {% if summary.cars %}<a href="{% url 'cars:garage' %}" class="home-today-item"><i class="bi bi-calendar-check" aria-hidden="true"></i><span><strong>Terminy auta</strong><span>{{ summary.cars }}</span></span></a>{% endif %}
-        {% if summary.timelog %}<a href="{% url 'timelog:index' %}" class="home-today-item"><i class="bi bi-stopwatch" aria-hidden="true"></i><span><strong>Twój czas</strong><span>{{ summary.timelog }}</span></span></a>{% endif %}
-        {% if summary.sport %}<a href="{% url 'sport:index' %}" class="home-today-item"><i class="bi bi-activity" aria-hidden="true"></i><span><strong>Cel sportowy</strong><span>{{ summary.sport }}</span></span></a>{% endif %}
-        {% if summary.finance %}<a href="{% url 'finance:dashboard' %}" class="home-today-item"><i class="bi bi-wallet2" aria-hidden="true"></i><span><strong>Ten miesiąc</strong><span>{{ summary.finance }}</span></span></a>{% endif %}
-        {% if summary.chores %}<a href="{% url 'chores:index' %}?widok=moje" class="home-today-item"><i class="bi bi-list-check" aria-hidden="true"></i><span><strong>Moje zadania</strong><span>{{ summary.chores|pl:"zadanie,zadania,zadań" }} do zrobienia</span></span></a>{% endif %}
-        {% if not summary.chores and not summary.cooking and not summary.cars and not summary.timelog and not summary.sport and not summary.finance %}<p class="u-page-sub mb-0">Tutaj zobaczysz terminy, zakupy i postępy, gdy zaczniesz uzupełniać dane.</p>{% endif %}
+<header class="home-welcome">
+    <div>
+        <time datetime="{% now 'Y-m-d' %}">{% now 'l, j E' %}</time>
+        <h1>Dzień dobry, {{ user.first_name|default:user.username }}</h1>
     </div>
-</section>
-<h2 class="u-section-title mb-3">Twoje moduły</h2>
+    <svg viewBox="0 0 430 140" aria-hidden="true" focusable="false">
+        <circle cx="311" cy="61" r="39" fill="#ffda92"/>
+        <path fill="#529e83" d="M0 140Q105 28 193 92T430 46V140Z"/>
+        <path fill="#317f69" d="M42 140Q181 113 284 82T430 99V140Z"/>
+        <path fill="#125a4a" d="M155 140Q335 78 430 112V140Z"/>
+        <path fill="#063e38" d="M125 120l14-28h-7l13-25h-5l12-24 13 24h-6l14 25h-7l14 28zm197-7 11-22h-6l13-23h-5l11-23 11 23h-5l13 23h-6l11 22z"/>
+        <path fill="#fadca4" d="M198 115V77l31-31 31 31v38z"/>
+        <path fill="#c58356" d="M260 76h45v39h-45z"/>
+        <path fill="#073832" d="M188 80l41-42h45l41 42h-57l-29-30-29 30zm34 36V91h14v25zm49-30h10v13h-10zm16 0h10v13h-10z"/>
+        <path fill="#0a473c" d="M0 140q101-42 209-30t221-14v44z"/>
+        <path fill="#74b49a" d="M224 112q57 10-19 28h55q37-23-27-28z"/>
+        <path d="M112 41q7-2 12 4 2-6 10-7m34-15q6-1 9 4 3-5 9-5" fill="none" stroke="#c6ecdc" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>
+</header>
 
-<div class="u-tile-grid animate-fade-in-up">
-    <a href="{% url 'finance:dashboard' %}" class="u-tile">
-        <span class="u-tile-icon"><i class="bi bi-wallet2"></i></span>
-        <span class="u-tile-body">
-            <span class="u-tile-title">Finanse</span>
-            <span class="u-tile-text">Budżet, wydatki, przychody i raporty.</span>
-        </span>
-        <i class="bi bi-chevron-right u-tile-arrow"></i>
-    </a>
-    <a href="{% url 'cooking:pantry' %}" class="u-tile">
-        <span class="u-tile-icon"><i class="bi bi-egg-fried"></i></span>
-        <span class="u-tile-body">
-            <span class="u-tile-title">Kuchnia</span>
-            <span class="u-tile-text">Spiżarnia, listy zakupów i przepisy.</span>
-        </span>
-        <i class="bi bi-chevron-right u-tile-arrow"></i>
-    </a>
-    <a href="{% url 'cars:garage' %}" class="u-tile">
-        <span class="u-tile-icon"><i class="bi bi-car-front-fill"></i></span>
-        <span class="u-tile-body">
-            <span class="u-tile-title">Garaż</span>
-            <span class="u-tile-text">Serwis, paliwo i opony.</span>
-        </span>
-        <i class="bi bi-chevron-right u-tile-arrow"></i>
-    </a>
-    <a href="{% url 'sport:index' %}" class="u-tile">
-        <span class="u-tile-icon"><i class="bi bi-activity"></i></span>
-        <span class="u-tile-body">
-            <span class="u-tile-title">Sport</span>
-            <span class="u-tile-text">Pływanie, bieganie i siłownia.</span>
-        </span>
-        <i class="bi bi-chevron-right u-tile-arrow"></i>
-    </a>
-    <a href="{% url 'timelog:index' %}" class="u-tile">
-        <span class="u-tile-icon"><i class="bi bi-hourglass-split"></i></span>
-        <span class="u-tile-body">
-            <span class="u-tile-title">Czas</span>
-            <span class="u-tile-text">Na co idzie dzień: stoper, luki i strata czasu.</span>
-        </span>
-        <i class="bi bi-chevron-right u-tile-arrow"></i>
-    </a>
-    <a href="{% url 'chores:index' %}" class="u-tile">
-        <span class="u-tile-icon"><i class="bi bi-list-check"></i></span>
-        <span class="u-tile-body">
-            <span class="u-tile-title">Zadania domowe</span>
-            <span class="u-tile-text">Wspólna lista zadań i podział obowiązków.</span>
-        </span>
-        <i class="bi bi-chevron-right u-tile-arrow"></i>
-    </a>
+<nav class="home-actions" aria-label="Szybkie działania">
+    <a href="{% url 'finance:add_expense' %}" class="is-expense"><i class="bi bi-dash-circle" aria-hidden="true"></i>Wydatek</a>
+    <a href="{% url 'finance:add_income' %}" class="is-income"><i class="bi bi-plus-circle" aria-hidden="true"></i>Przychód</a>
+    <a href="{% url 'cooking:shopping-list' %}"><i class="bi bi-cart3" aria-hidden="true"></i>Zakupy</a>
+    <a href="{% url 'cooking:receipts' %}"><i class="bi bi-receipt" aria-hidden="true"></i>Paragon</a>
+    <a href="{% url 'cooking:add-recipe' %}"><i class="bi bi-journal-plus" aria-hidden="true"></i>Przepis</a>
+    <a href="{% url 'timelog:index' %}"><i class="bi bi-stopwatch" aria-hidden="true"></i>Stoper</a>
+</nav>
+
+<h2 class="u-section-title mb-3">Na dziś</h2>
+<div class="home-overview">
+    <article class="home-summary u-card">
+        <h3><a href="{% url 'cooking:pantry' %}"><i class="bi bi-basket" aria-hidden="true"></i>Spiżarnia</a></h3>
+        {% if summary.cooking.expiring %}
+        <a class="home-reminder" href="{% url 'cooking:pantry' %}?status=expiring">{{ summary.cooking.expiring|pl:"produkt,produkty,produktów" }} z bliskim terminem</a>
+        {% endif %}
+        {% if summary.cooking.to_buy %}
+        <a class="home-reminder" href="{% url 'cooking:shopping-list' %}">{{ summary.cooking.to_buy|pl:"pozycja,pozycje,pozycji" }} do kupienia</a>
+        {% endif %}
+        {% if not summary.cooking %}<p>Zapasy, terminy i skaner produktów.</p>{% endif %}
+    </article>
+    <article class="home-summary u-card">
+        <h3><a href="{% url 'chores:index' %}"><i class="bi bi-list-check" aria-hidden="true"></i>Zadania domowe</a></h3>
+        {% if summary.chores %}
+        <a class="home-reminder" href="{% url 'chores:index' %}?widok=moje">{{ summary.chores|pl:"zadanie,zadania,zadań" }} do zrobienia</a>
+        {% else %}<p>Nie masz przypisanych zadań.</p>{% endif %}
+    </article>
+    <article class="home-summary u-card">
+        <h3><a href="{% url 'cars:garage' %}"><i class="bi bi-car-front" aria-hidden="true"></i>Garaż</a></h3>
+        <p{% if summary.cars %} class="home-deadline"{% endif %}>{{ summary.cars|default:"Paliwo, serwis, opony i terminy." }}</p>
+    </article>
+    <article class="home-summary u-card">
+        <h3><a href="{% url 'finance:dashboard' %}"><i class="bi bi-wallet2" aria-hidden="true"></i>Finanse{% if summary.finance %}<small>{{ summary.finance.month }}</small>{% endif %}</a></h3>
+        {% if summary.finance %}
+        <dl class="home-amounts">
+            <div><dt>Wydatki</dt><dd class="is-expense">{{ summary.finance.spending|zl }}</dd></div>
+            <div><dt>Przychody</dt><dd class="is-income">{{ summary.finance.income|zl }}</dd></div>
+        </dl>
+        {% else %}<p>Budżet, wydatki, przychody i raporty.</p>{% endif %}
+        {% if summary.gem %}<p>{{ summary.gem }}</p>{% endif %}
+    </article>
+    <article class="home-summary u-card">
+        <h3><a href="{% url 'sport:index' %}"><i class="bi bi-activity" aria-hidden="true"></i>Sport</a></h3>
+        {% if summary.sport %}
+        <p>{{ summary.sport.days }} z {{ summary.sport.goal }} dni z treningiem w tym tygodniu</p>
+        <progress value="{{ summary.sport.days }}" max="{{ summary.sport.goal }}" aria-label="Tygodniowy cel treningowy"></progress>
+        {% else %}<p>Treningi, wyniki i regeneracja.</p>{% endif %}
+    </article>
+    <article class="home-summary u-card">
+        <h3><a href="{% url 'timelog:index' %}"><i class="bi bi-hourglass-split" aria-hidden="true"></i>Czas</a></h3>
+        <p data-home-timer>{% if summary.timelog.running %}Teraz: {{ summary.timelog.running }}{% else %}Stoper zatrzymany{% endif %}</p>
+        {% if summary.timelog.waste %}<p>Strata dziś: {{ summary.timelog.waste }}</p>{% endif %}
+    </article>
 </div>
-
 {% else %}
-<section class="home-login-shell animate-fade-in">
+<section class="home-login-shell">
     <div class="home-login-panel">
-        <div class="home-login-icon"><i class="bi bi-house-lock"></i></div>
-        <h1 class="home-title">Dashboard domowy</h1>
-        <p class="text-muted mb-4">Zaloguj się, aby przejść do prywatnych finansów, przepisów, garażu i sportu.</p>
-        <div class="d-flex flex-column flex-sm-row gap-2">
-            <a href="{% url 'login' %}" class="btn btn-primary">
-                <i class="bi bi-box-arrow-in-right me-1"></i> Zaloguj
-            </a>
-            {% if public_signup_enabled %}
-                <a href="{% url 'signup' %}" class="btn btn-soft-neutral">
-                    <i class="bi bi-person-plus me-1"></i> Utwórz konto
-                </a>
-            {% endif %}
-        </div>
+        <span class="u-auth-mark"><i class="bi bi-house-heart-fill" aria-hidden="true"></i></span>
+        <h1 class="u-page-title">Panel domowy</h1>
+        <p class="u-page-sub mb-4">Zaloguj się, by sprawdzić swój plan dnia, zakupy i finanse.</p>
+        <a href="{% url 'login' %}" class="btn btn-primary w-100">Zaloguj się</a>
+        {% if public_signup_enabled %}<a href="{% url 'signup' %}" class="btn btn-outline-secondary w-100 mt-2">Utwórz konto</a>{% endif %}
     </div>
 </section>
 {% endif %}

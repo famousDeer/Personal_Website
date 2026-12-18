@@ -15,7 +15,7 @@
     let list = document.querySelector('[data-pantry-list]');
     const brandGroups = document.querySelector('[data-brand-group-tools]');
     const toolbar = brandGroups || document.querySelector('[data-pantry-toolbar]');
-    if (!list || !toolbar) {
+    if (!toolbar) {
         return;
     }
 
@@ -28,10 +28,11 @@
     const sortSelect = select('[data-filter-sort]', toolbar);
     const groupedBox = select('[data-filter-grouped]', toolbar);
     const resultLine = select('[data-filter-result]', toolbar);
-    let flatSection = select('[data-flat-section]', list);
-    let flatRows = select('[data-flat-rows]', list);
-    let flatTiles = select('[data-flat-tiles]', list);
-    let emptyState = select('[data-filter-empty]', list);
+    const serverClear = select('[data-server-clear]', toolbar);
+    let flatSection = list?.querySelector('[data-flat-section]');
+    let flatRows = list?.querySelector('[data-flat-rows]');
+    let flatTiles = list?.querySelector('[data-flat-tiles]');
+    let emptyState = list?.querySelector('[data-filter-empty]');
     const detail = document.querySelector('[data-pantry-detail]');
     const detailBody = detail ? select('[data-pantry-detail-body]', detail) : null;
     const detailTitle = detail ? select('#pantry-detail-title', detail) : null;
@@ -48,7 +49,7 @@
         if (brandGroups) return;
         try {
             window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
-                status: state.status, categories: [...state.categories], sort: state.sort,
+                status: serverClear ? '' : state.status, categories: serverClear ? [] : [...state.categories], sort: state.sort,
                 grouped: state.grouped,
             }));
         } catch (error) {
@@ -62,8 +63,8 @@
     const serverCategory = params.get('category');
     const state = {
         q: (searchInput?.value || '').trim().toLocaleLowerCase('pl'),
-        status: serverStatus !== null ? (SERVER_STATUS[serverStatus] ?? serverStatus) : (saved.status || ''),
-        categories: new Set(serverCategory ? [serverCategory] : (saved.categories || [])),
+        status: serverClear ? (SERVER_STATUS[serverStatus] ?? serverStatus ?? '') : (saved.status || ''),
+        categories: new Set(serverClear ? (serverCategory ? [serverCategory] : []) : (saved.categories || [])),
         sort: [...(sortSelect?.options || [])].some((option) => option.value === saved.sort) ? saved.sort : 'category',
         grouped: saved.grouped !== false,
     };
@@ -162,9 +163,10 @@
         });
     }
 
-    function apply() {
+    function apply(reorder = false) {
         if (!list) {
             if (resultLine) resultLine.textContent = '0 produktów';
+            if (serverClear) save();
             return;
         }
         if (brandGroups) {
@@ -172,7 +174,7 @@
         }
         const total = homeIndex.size;
         let visible = 0;
-        placeRows();
+        if (reorder) placeRows();
         selectAll('[data-pantry-row]', list).forEach((row) => {
             const show = matches(row);
             row.hidden = !show;
@@ -195,7 +197,7 @@
         flatSection.hidden = state.grouped || visible === 0;
         emptyState.hidden = visible > 0;
         const filtered = state.q || state.status || state.categories.size;
-        resultLine.textContent = filtered
+        resultLine.textContent = filtered && (!serverClear || visible !== total)
             ? `${visible} z ${total} ${plural(total, 'produktu', 'produktów', 'produktów')}`
             : `${total} ${plural(total, 'produkt', 'produkty', 'produktów')}`;
         selectAll('[data-filter-clear]').forEach((button) => {
@@ -225,9 +227,22 @@
     }
 
     // --- zdarzenia paska filtrów ------------------------------------------
-    toolbar.addEventListener('submit', (event) => event.preventDefault());
+    toolbar.addEventListener('submit', (event) => {
+        if (!serverClear) {
+            event.preventDefault();
+            return;
+        }
+        const chip = event.submitter;
+        if (chip?.name && chip.value && chip.value === params.get(chip.name)) {
+            chip.value = '';
+        }
+    });
     let searchTimer = null;
     searchInput?.addEventListener('input', () => {
+        if (params.get('q')) {
+            if (!searchInput.value) toolbar.requestSubmit();
+            return;
+        }
         window.clearTimeout(searchTimer);
         searchTimer = window.setTimeout(() => {
             state.q = searchInput.value.trim().toLocaleLowerCase('pl');
@@ -235,6 +250,7 @@
         }, 120);
     });
     toolbar.addEventListener('click', (event) => {
+        if (serverClear) return;
         const statusChip = event.target.closest('[data-filter-status]');
         const categoryChip = event.target.closest('[data-filter-category]');
         if (statusChip) {
@@ -255,16 +271,20 @@
     });
     sortSelect?.addEventListener('change', () => {
         state.sort = sortSelect.value;
-        apply();
+        apply(true);
     });
     groupedBox?.addEventListener('change', () => {
         state.grouped = groupedBox.checked;
-        apply();
+        apply(true);
     });
     document.addEventListener('click', (event) => {
         const clear = event.target.closest('[data-filter-clear]');
         if (clear) {
             event.preventDefault();
+            if (serverClear) {
+                serverClear.click();
+                return;
+            }
             state.q = '';
             state.status = '';
             state.categories.clear();
@@ -276,10 +296,17 @@
         }
         const preset = event.target.closest('[data-preset]');
         if (preset && !brandGroups) {
+            if (serverClear) {
+                if (preset.dataset.preset === state.status) {
+                    event.preventDefault();
+                    serverClear.click();
+                }
+                return;
+            }
             event.preventDefault();
             state.status = state.status === preset.dataset.preset ? '' : preset.dataset.preset;
             apply();
-            toolbar.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            searchInput?.scrollIntoView({ block: 'center' });
         }
     });
 
@@ -369,8 +396,8 @@
                 window.bootstrap.Offcanvas.getInstance(detail)?.hide();
             }
         }
-        apply();
+        apply(true);
     });
 
-    apply();
+    apply(!state.grouped || state.sort !== 'category');
 })();

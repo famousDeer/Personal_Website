@@ -35,7 +35,7 @@ class HomeSummaryTests(TestCase):
         response = self.client.get('/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['summary'], {
-            'finance': None, 'cars': None, 'cooking': None, 'sport': None, 'timelog': None, 'chores': 0,
+            'finance': None, 'gem': None, 'cars': None, 'cooking': None, 'sport': None, 'timelog': None, 'chores': 0,
         })
         self.assertContains(response, 'Budżet, wydatki, przychody i raporty.')
 
@@ -68,9 +68,10 @@ class HomeSummaryTests(TestCase):
         monthly.save()
         Daily.objects.create(user=self.user, account=account, date=today, title='ETF', cost=Decimal('500'),
                              month=monthly, category='Inwestycje')
-        summary = self.client.get('/').context['summary']
-        self.assertIn('wydatki 1000\xa0zł', summary['finance'])
-        self.assertIn('przychody 4000\xa0zł', summary['finance'])
+        response = self.client.get('/')
+        self.assertContains(response, '1000\xa0zł')
+        self.assertContains(response, '4000\xa0zł')
+        self.assertEqual(response.context['summary']['finance']['spending'], 1000)
 
     def test_cooking_counts_expiring_and_shopping(self):
         from datetime import timedelta
@@ -87,8 +88,25 @@ class HomeSummaryTests(TestCase):
         ShoppingListItem.objects.create(shopping_list=active, name='Ser', is_purchased=True)
         done = ShoppingList.objects.create(title='Stara', status=ShoppingList.COMPLETED)
         ShoppingListItem.objects.create(shopping_list=done, name='Sól')
-        summary = self.client.get('/').context['summary']
-        self.assertEqual(summary['cooking'], '1 produkt do zjedzenia najpierw · 1 pozycja do kupienia')
+        response = self.client.get('/')
+        self.assertEqual(response.context['summary']['cooking'], {'expiring': 1, 'to_buy': 1})
+        self.assertContains(response, '/cooking/pantry/?status=expiring')
+        self.assertContains(response, '1 produkt z bliskim terminem')
+        self.assertContains(response, '1 pozycja do kupienia')
+
+    def test_home_does_not_count_depleted_batches(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from cooking.models import PantryBatch, PantryProduct
+
+        today = timezone.localdate()
+        empty = PantryProduct.objects.create(name='Mleko', current_quantity=0)
+        stocked = PantryProduct.objects.create(name='Jogurt', current_quantity=2)
+        PantryBatch.objects.create(product=empty, quantity=1, expires_on=today)
+        PantryBatch.objects.create(product=stocked, quantity=1, expires_on=today)
+        PantryBatch.objects.create(product=stocked, quantity=2, expires_on=today + timedelta(days=30))
+        self.assertIsNone(self.client.get('/').context['summary']['cooking'])
+        self.assertEqual(PantryBatch.objects.count(), 3)
 
     def test_sport_counts_training_days_this_week(self):
         from datetime import timedelta
@@ -101,8 +119,9 @@ class HomeSummaryTests(TestCase):
         Workout.objects.create(user=self.user, kind='gym', date=monday)
         Workout.objects.create(user=self.user, kind='swim', date=monday - timedelta(days=1))
         Workout.objects.create(user=self.user, kind='swim', date=monday, is_deleted=True)
-        summary = self.client.get('/').context['summary']
-        self.assertEqual(summary['sport'], 'W tym tygodniu 1 z 4 dni z treningiem')
+        response = self.client.get('/')
+        self.assertEqual(response.context['summary']['sport'], {'days': 1, 'goal': 4})
+        self.assertContains(response, '1 z 4 dni z treningiem')
 
     def test_timelog_shows_running_timer_and_waste(self):
         from datetime import timedelta
@@ -116,10 +135,10 @@ class HomeSummaryTests(TestCase):
             start = max(now - timedelta(minutes=30), timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0))
             Entry.objects.create(user=self.user, category=waste, start=start, end=now)
             Entry.objects.create(user=self.user, category=work, start=now)
-            summary = self.client.get('/').context['summary']
-        self.assertIn('Teraz: Praca', summary['timelog'])
+            response = self.client.get('/')
+        self.assertContains(response, 'data-home-timer>Teraz: Praca')
         if now - start >= timedelta(minutes=1):
-            self.assertIn('strata dziś', summary['timelog'])
+            self.assertContains(response, 'Strata dziś:')
 
     def test_cars_show_nearest_deadline_within_a_month(self):
         from datetime import timedelta
@@ -142,9 +161,9 @@ class HomeSummaryTests(TestCase):
         self.addCleanup(cache.clear)
         gem = {'target': {'asset': SimpleNamespace(ticker='CSPX')}}
         with mock.patch('config.home.build_gem_summary', return_value=gem) as build:
-            self.assertIsNone(self.client.get('/').context['summary']['finance'])
+            self.assertIsNone(self.client.get('/').context['summary']['gem'])
             build.assert_not_called()
             BrokerageAccount.objects.create(user=self.user, name='XTB', broker=BrokerageAccount.BROKER_CHOICES[0][0])
-            self.assertEqual(self.client.get('/').context['summary']['finance'], 'sygnał GEM: CSPX')
+            self.assertContains(self.client.get('/'), 'sygnał GEM: CSPX')
             self.client.get('/')
             build.assert_called_once()
