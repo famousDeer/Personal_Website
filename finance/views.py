@@ -2147,7 +2147,13 @@ class DeleteIncomeView(View):
 class ReportsView(View):
     def get(self, request):
         active_account = get_active_finance_account(request)
-        monthly_records = Monthly.objects.filter(account=active_account).order_by('-date')[:6]
+        months = Monthly.objects.filter(account=active_account)
+        monthly_records = list(months.order_by('-date')[:6])
+        investments = Daily.objects.filter(account=active_account, category=INVESTMENT_CATEGORY)
+        by_month = dict(
+            investments.filter(month__in=monthly_records).values('month_id')
+            .annotate(total=Sum('cost')).values_list('month_id', 'total')
+        )
 
         months_labels = []
         income_data = []
@@ -2156,10 +2162,7 @@ class ReportsView(View):
         monthly_balance = []
 
         for record in reversed(monthly_records):
-            record.investment_total = (
-                Daily.objects.filter(account=active_account, month=record, category=INVESTMENT_CATEGORY)
-                .aggregate(Sum('cost'))['cost__sum'] or 0
-            )
+            record.investment_total = by_month.get(record.pk, 0)
             record.spending_total = record.total_expense - record.investment_total
             # strftime bierze nazwę miesiąca z locale procesu, czyli po
             # angielsku - na wykresie wychodziło "April 2026" obok polskiego
@@ -2172,12 +2175,10 @@ class ReportsView(View):
             monthly_balance.append(float(record.total_income - record.total_expense))
             record.monthly_balance = record.total_income - record.total_expense
 
-        total_income_all = Monthly.objects.filter(account=active_account).aggregate(Sum('total_income'))['total_income__sum'] or 0
-        total_expense_all = Monthly.objects.filter(account=active_account).aggregate(Sum('total_expense'))['total_expense__sum'] or 0
-        total_investment_all = (
-            Daily.objects.filter(account=active_account, category=INVESTMENT_CATEGORY)
-            .aggregate(Sum('cost'))['cost__sum'] or 0
-        )
+        totals = months.aggregate(income=Sum('total_income', default=0), expense=Sum('total_expense', default=0))
+        total_income_all = totals['income']
+        total_expense_all = totals['expense']
+        total_investment_all = investments.aggregate(total=Sum('cost', default=0))['total']
         total_spending_all = total_expense_all - total_investment_all
         top_categories = (
             Daily.objects.filter(account=active_account)

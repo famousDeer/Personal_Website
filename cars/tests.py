@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -26,6 +27,24 @@ class CarServiceViewsTests(TestCase):
             fuel_type="Benzyna",
             price="72000.00",
         )
+
+    def test_dashboard_uses_loaded_history_and_skips_missing_consumption(self):
+        today = timezone.localdate()
+        for odometer, consumption in [(84000, None), (84100, '5.10'), (84500, '6.20')]:
+            CarFuelConsumption.objects.create(
+                car=self.car, date=today, odometer=odometer, price='105.05', liters=20, consumption=consumption,
+            )
+        CarService.objects.create(car=self.car, date=today, service_type='Olej', cost='120.30')
+        CarTyres.objects.create(car=self.car, brand='Test', purchase_date=today, price='800.00')
+        with self.assertNumQueries(7):
+            response = self.client.get(reverse('cars:dashboard', args=[self.car.pk]))
+        self.assertEqual(response.context['total_cost'], Decimal('73235.45'))
+        self.assertEqual(response.context['avg_consumption'], Decimal('5.65'))
+        self.assertEqual(response.context['last_fuel'].odometer, 84500)
+        self.assertContains(response, 'type="submit" form="dropdownDeleteForm"', count=1)
+        for fuel in self.car.fuel_consumptions.all():
+            target = reverse('cars:delete_fuel', args=[self.car.pk, fuel.pk])
+            self.assertContains(response, f'data-delete-url="{target}"', count=1)
 
     def test_add_service_saves_workshop_and_parts(self):
         response = self.client.post(

@@ -15,7 +15,7 @@
             <p class="u-page-sub">{{ car.year|unlocalize }} · {{ car.fuel_type }}{% for deadline in car.deadlines %} · {% if deadline.soon %}<strong>{{ deadline.text }}</strong>{% else %}{{ deadline.label }} do {{ deadline.date|date:"d.m.Y" }}{% endif %}{% endfor %}</p>
         </div>
     </div>
-    {% if user.is_authenticated and user == car.user %}
+    {% if user.is_authenticated and user.pk == car.user_id %}
     <div class="u-page-actions">
         <div class="dropdown">
             <button
@@ -253,7 +253,7 @@
                                     class="btn btn-sm rounded-circle border shadow-sm table-dropdown-btn"
                                     data-edit-url="{% url 'cars:edit_service' car.id service.id %}"
                                     data-delete-url="{% url 'cars:delete_service' car.id service.id %}"
-                                    type="button">
+                                    type="button" aria-label="Edytuj lub usuń serwis">
                                     <i class="bi bi-three-dots-vertical text-muted"></i>
                                 </button>
                             </div>
@@ -377,6 +377,7 @@
                                                 </span>
                                                 <button
                                                     class="btn btn-light btn-sm rounded-circle shadow-sm table-dropdown-btn"
+                                                    type="button" aria-label="Edytuj lub usuń okres użytkowania opon"
                                                     data-edit-url="{% url 'cars:edit_tyre_usage' car.id tyre.id usage.id %}"
                                                     data-delete-url="{% url 'cars:delete_tyre_usage' car.id tyre.id usage.id %}">
                                                     <i class="bi bi-three-dots-vertical"></i>
@@ -401,6 +402,7 @@
 
                             <button
                                 class="btn btn-light btn-sm rounded-circle shadow-sm table-dropdown-btn"
+                                type="button" aria-label="Edytuj lub usuń komplet opon"
                                 data-edit-url="{% url 'cars:edit_tyres' car.id tyre.id %}"
                                 data-delete-url="{% url 'cars:delete_tyres' car.id tyre.id %}">
                                 <i class="bi bi-three-dots-vertical"></i>
@@ -434,7 +436,7 @@
 
     <button id="dropdownDelete"
             class="dropdown-item text-danger"
-            type="button">
+            type="submit" form="dropdownDeleteForm">
         <i class="bi bi-trash me-2"></i>Usuń
     </button>
 </div>
@@ -552,14 +554,32 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     });
 
+    let activeButton = null;
     function hideAll() {
+        activeButton?.setAttribute('aria-expanded', 'false');
+        activeButton = null;
         dropdown.style.display = "none";
     }
 
+    deleteBtn.addEventListener('click', hideAll);
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && activeButton) {
+            activeButton.focus({ preventScroll: true });
+            hideAll();
+        }
+    });
     document.querySelectorAll(".table-dropdown-btn").forEach(btn => {
+        btn.setAttribute('aria-expanded', 'false');
+        btn.setAttribute('aria-controls', dropdown.id);
         btn.addEventListener("click", e => {
-            e.stopPropagation(); // Zatrzymaj propagację, żeby nie zamknęło od razu
-            hideAll(); // Ukryj inne otwarte
+            e.stopPropagation();
+            if (btn === activeButton) {
+                hideAll();
+                return;
+            }
+            hideAll();
+            activeButton = btn;
+            btn.setAttribute('aria-expanded', 'true');
 
             // 1. Wstępne wyświetlenie (niewidoczne), aby pobrać wymiary
             dropdown.style.visibility = "hidden";
@@ -568,7 +588,6 @@ document.addEventListener("DOMContentLoaded", function () {
             const rect = btn.getBoundingClientRect();
             const dropWidth = dropdown.offsetWidth;
             const dropHeight = dropdown.offsetHeight;
-            const windowWidth = window.innerWidth;
             const windowHeight = window.innerHeight;
 
             // 2. Obliczanie pozycji POZIOMEJ (X)
@@ -598,36 +617,18 @@ document.addEventListener("DOMContentLoaded", function () {
             dropdown.style.left = left + "px";
             dropdown.style.visibility = "visible"; // Pokaż naprawdę
 
-            // Logika przycisków
             editBtn.href = btn.dataset.editUrl;
-
-            // Obsługa kliknięcia "Usuń" w dropdownie
-            // Musimy usunąć stary listener (klonowanie elementu to prosty sposób na reset eventów)
-            let newDeleteBtn = deleteBtn.cloneNode(true);
-            deleteBtn.parentNode.replaceChild(newDeleteBtn, deleteBtn);
-            
-            newDeleteBtn.addEventListener("click", (ev) => {
-                ev.stopPropagation();
-                dropdown.style.display = "none";
-                deleteForm.action = btn.dataset.deleteUrl;
-                if (btn.dataset.deleteConfirm) {
-                    deleteForm.dataset.confirm = btn.dataset.deleteConfirm;
-                    deleteForm.dataset.confirmDetail = btn.dataset.deleteDetail || '';
-                    deleteForm.dataset.confirmAction = btn.dataset.deleteAction || 'Usuń';
-                } else {
-                    delete deleteForm.dataset.confirm;
-                    delete deleteForm.dataset.confirmDetail;
-                    delete deleteForm.dataset.confirmAction;
-                }
-                if (typeof deleteForm.requestSubmit === 'function') {
-                    deleteForm.requestSubmit();
-                } else {
-                    deleteForm.submit();
-                }
-            });
-
-            // Zaktualizuj referencję do przycisku delete (bo go sklonowaliśmy)
-            // (W tym prostym skrypcie nie jest to konieczne, bo pobieramy go po ID ponownie przy następnym kliknięciu w 3 kropki, ale dla porządku warto wiedzieć)
+            deleteForm.action = btn.dataset.deleteUrl;
+            if (btn.dataset.deleteConfirm) {
+                deleteForm.dataset.confirm = btn.dataset.deleteConfirm;
+                deleteForm.dataset.confirmDetail = btn.dataset.deleteDetail || '';
+                deleteForm.dataset.confirmAction = btn.dataset.deleteAction || 'Usuń';
+            } else {
+                delete deleteForm.dataset.confirm;
+                delete deleteForm.dataset.confirmDetail;
+                delete deleteForm.dataset.confirmAction;
+            }
+            if (e.detail === 0) editBtn.focus({ preventScroll: true });
         });
     });
 

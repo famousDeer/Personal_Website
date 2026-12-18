@@ -761,6 +761,29 @@ class FinanceCoreTests(TestCase):
         self.assertEqual(float(resp.context["total_spending_all"]), 250.0)
         self.assertEqual(float(resp.context["balance_all"]), 600.0)
 
+    def test_reports_query_count_does_not_grow_with_months(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        url = reverse('finance:reports')
+        self.client.get(url)
+        for number in range(1, 8):
+            day = date(2025, number, 1)
+            month = Monthly.objects.create(user=self.user, account=self.personal_account, date=day,
+                                           total_income=100, total_expense=30)
+            Daily.objects.create(user=self.user, account=self.personal_account, date=day, title='ETF',
+                                 category='Inwestycje', cost=number, month=month)
+            if number == 1:
+                with CaptureQueriesContext(connection) as queries:
+                    self.client.get(url)
+                count = len(queries)
+        with self.assertNumQueries(count):
+            response = self.client.get(url)
+        self.assertEqual(response.context['investment_data'], [2, 3, 4, 5, 6, 7])
+        self.assertEqual(response.context['expense_data'], [28, 27, 26, 25, 24, 23])
+        self.assertEqual(response.context['total_investment_all'], 28)
+        self.assertEqual(response.context['balance_all'], 490)
+
     def test_expense_list_shows_investments_separately(self):
         month = Monthly.objects.create(user=self.user, account=self.personal_account, date=date(2025, 6, 1), total_income=0, total_expense=200)
         Daily.objects.create(user=self.user, account=self.personal_account, date=date(2025, 6, 10), title="ETF", category="Inwestycje", store="", cost=150, month=month)

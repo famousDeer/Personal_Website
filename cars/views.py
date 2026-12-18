@@ -1,7 +1,6 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views import View
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db.models import Sum, Avg
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.text import slugify
@@ -154,21 +153,21 @@ class CarDashboardView(LoginRequiredMixin, View):
         car = get_object_or_404(Cars, id=car_id, user=request.user)
         
         # Pobieranie danych
-        fuel_logs_queryset = car.fuel_consumptions.all().order_by('-date')
-        fuel_logs = list(fuel_logs_queryset)
+        fuel_logs = list(car.fuel_consumptions.order_by('-date', '-odometer', '-id'))
         annotate_fuel_distances(fuel_logs)
-        services = car.services.prefetch_related('parts').all().order_by('-date')
-        tyres = car.tyres.prefetch_related('usage_periods').all().order_by('-purchase_date', '-id')
+        services = list(car.services.prefetch_related('parts').order_by('-date', '-id'))
+        tyres = list(car.tyres.prefetch_related('usage_periods'))
 
         # Statystyki
-        total_fuel = fuel_logs_queryset.aggregate(Sum('price'))['price__sum'] or 0
-        total_service = services.aggregate(Sum('cost'))['cost__sum'] or 0
-        total_tyres = tyres.aggregate(Sum('price'))['price__sum'] or 0
+        total_fuel = sum(log.price for log in fuel_logs)
+        total_service = sum(service.cost for service in services)
+        total_tyres = sum(tyre.price for tyre in tyres)
         total_cost = total_fuel + total_service + total_tyres + car.price
         cost_per_km = (total_cost / Decimal(car.odometer)).quantize(Decimal('0.01')) if car.odometer else 0
-        avg_consumption = fuel_logs_queryset.aggregate(Avg('consumption'))['consumption__avg'] or 0
+        readings = [log.consumption for log in fuel_logs if log.consumption is not None]
+        avg_consumption = sum(readings) / len(readings) if readings else 0
         last_fuel = fuel_logs[0] if fuel_logs else None
-        last_service = services.first()
+        last_service = services[0] if services else None
 
         context = {
             'car': car,
@@ -185,8 +184,8 @@ class CarDashboardView(LoginRequiredMixin, View):
             'last_fuel': last_fuel,
             'last_service': last_service,
             'fuel_count': len(fuel_logs),
-            'service_count': services.count(),
-            'tyre_count': tyres.count(),
+            'service_count': len(services),
+            'tyre_count': len(tyres),
         }
         return render(request, 'cars/dashboard.html', context)
 
