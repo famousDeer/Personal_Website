@@ -7,7 +7,7 @@ bez JavaScriptu serwer wraca do wiersza lub kafelka zamiast na górę strony.
 
 Kontekst: card (słownik z PantryListView), product = card.product.
 {% endcomment %}
-<article class="pantry-product-card is-{{ product.stock_status }}{% if product.skips_restock %} is-one-off{% endif %}"
+<article class="pantry-product-card is-{{ product.stock_status }}{% if card.missing %} is-missing{% endif %}{% if product.skips_restock %} is-one-off{% endif %}"
          id="product-{{ product.id }}"
          data-pantry-product-id="{{ product.id }}"
          data-group-id="{{ product.group_id|default_if_none:'' }}"
@@ -29,6 +29,8 @@ Kontekst: card (słownik z PantryListView), product = card.product.
                 </a>
                 {% if product.skips_restock and product.stock_status == 'empty' %}
                     <span class="pantry-stock-badge is-finished">Zużyty</span>
+                {% elif product.stock_status == 'empty' and card.group_covered %}
+                    <span class="pantry-stock-badge is-finished">Inna marka w domu</span>
                 {% elif product.stock_status == 'empty' %}
                     <span class="pantry-stock-badge is-empty">Brak</span>
                 {% elif product.stock_status == 'low' %}

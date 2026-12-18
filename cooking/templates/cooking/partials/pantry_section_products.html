@@ -6,7 +6,12 @@
 <div class="pantry-product-grid pt-tiles" data-section-tiles>
     {% if pantry_layout == 'tiles' %}
     {% for card in group.cards %}
-        {% with product=card.product %}{% include 'cooking/partials/pantry_card.html' %}{% endwith %}
+        {% if card.deferred %}
+            <button type="button" class="pt-load{% if card.missing %} is-missing{% endif %}" id="product-{{ card.product.id }}"
+                    data-pantry-load="{{ card.product.id }}">{{ card.product.label }}<span>Wczytaj</span></button>
+        {% else %}
+            {% with product=card.product %}{% include 'cooking/partials/pantry_card.html' %}{% endwith %}
+        {% endif %}
     {% endfor %}
     {% endif %}
 </div>

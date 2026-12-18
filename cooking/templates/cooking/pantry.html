@@ -60,7 +60,10 @@
     {% include 'cooking/partials/pantry_toolbar.html' %}
     {% endif %}
 
-    <div id="pantry-products">
+    <div id="pantry-products" data-batch-size="{{ pantry_batch_size }}">
+    {% if lazy_products %}
+        <noscript><a class="btn btn-outline-primary my-3" href="{% querystring pelna='1' %}">Pokaż wszystkie produkty bez JavaScriptu</a></noscript>
+    {% endif %}
     {% if view_mode == 'grupy' %}
         {% if proposals %}
             <section class="pantry-group-tools animate-fade-in-up">
@@ -132,7 +135,7 @@
 
                     {% if loose_products %}
                         <label class="form-label small text-uppercase fw-bold text-muted">Produkty w grupie</label>
-                        <div class="group-picker mb-3">
+                        <div class="group-picker mb-3" data-loose-products>
                             {% for product in loose_products %}
                                 <label class="group-pick">
                                     <input type="checkbox" name="products" value="{{ product.id }}">
@@ -214,17 +217,7 @@
 
                                     {% if loose_products %}
                                         <label class="form-label small text-uppercase fw-bold text-muted">Dołącz do grupy</label>
-                                        <div class="group-picker mb-3">
-                                            {% for product in loose_products %}
-                                                <label class="group-pick">
-                                                    <input type="checkbox" name="add_products" value="{{ product.id }}">
-                                                    <span>
-                                                        <strong>{{ product.name }}</strong>
-                                                        <em>{{ product.category|default:"Bez kategorii" }}</em>
-                                                    </span>
-                                                </label>
-                                            {% endfor %}
-                                        </div>
+                                        <div class="group-picker mb-3" data-add-products></div>
                                     {% endif %}
 
                                     <button class="btn btn-success" type="submit">

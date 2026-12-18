@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from .models import PantryBatch, PantryMovement, PantryProduct, ProductGroup, ReceiptAlias
 from .services.pantry_batches import add_batch
+from .views import PantryListView
 
 
 class PantryListTests(TestCase):
@@ -151,6 +152,67 @@ class PantryListTests(TestCase):
         ReceiptAlias.objects.create(normalized_text='ryz bial 1kg', product=self.rice)
         page = self.client.get(reverse('cooking:pantry'))
         self.assertRegex(page.content.decode(), r'id="pantry-row-%d"[^>]*data-search="[^"]*ryz bial 1kg' % self.rice.pk)
+
+    def test_lazy_index_keeps_every_product_and_full_page_fallback(self):
+        url = reverse('cooking:pantry')
+        PantryProduct.objects.bulk_create([
+            PantryProduct(name=f'Zapas {i:02}', category='Nabiał') for i in range(30)
+        ])
+        page = self.client.get(url)
+        self.assertEqual(len(self._rows(page)), 33)
+        self.assertContains(page, 'data-open-detail=', count=PantryListView.INITIAL_ROWS)
+        self.assertContains(page, 'data-pantry-load=', count=33 - PantryListView.INITIAL_ROWS)
+        self.assertIn('X-Pantry-Batch', page.headers['Vary'])
+        full = self.client.get(url, {'pelna': '1'})
+        self.assertNotContains(full, 'data-pantry-load=')
+        self.assertContains(full, 'data-open-detail=', count=33)
+        self.assertEqual(self._rows(page), self._rows(full))
+        self.assertEqual(page.context['today_counts'], full.context['today_counts'])
+        tiles = self.client.get(url, {'uklad': 'kafelki'})
+        self.assertContains(tiles, 'data-pantry-product-id=', count=PantryListView.INITIAL_TILES)
+        self.assertNotContains(tiles, 'data-open-detail=')
+        groups = self.client.get(url, {'widok': 'grupy'})
+        self.assertContains(groups, 'data-pantry-load=', count=33)
+        self.assertNotContains(groups, 'data-open-detail=')
+
+    def test_batch_is_scoped_preserves_filters_and_contains_working_forms(self):
+        url = reverse('cooking:pantry')
+        header = {'HTTP_X_PANTRY_BATCH': f'{self.milk.pk},{self.milk.pk}'}
+        page = self.client.get(url, {'status': 'undated'}, **header)
+        self.assertEqual(page.headers['X-Pantry-Batch'], '1')
+        self.assertIn('no-store', page.headers['Cache-Control'])
+        self.assertEqual(set(self._rows(page)), {self.milk.pk})
+        self.assertContains(page, 'data-open-detail=', count=1)
+        self.assertContains(page, f'name="next" value="{url}?status=undated"')
+        self.assertNotContains(page, 'id="pantry-today"')
+        self.assertNotContains(page, 'data-pantry-load=')
+        self.assertContains(page, 'name="csrfmiddlewaretoken"')
+        self.assertRegex(page.content.decode(), r'name="operation_id_purchase" value="[a-f0-9-]{36}"')
+        tiles = self.client.get(url, {'uklad': 'kafelki'}, **header)
+        self.assertContains(tiles, f'id="product-{self.milk.pk}"', count=1)
+        self.assertContains(tiles, 'data-pantry-product-id=', count=1)
+        self.assertNotContains(tiles, 'data-open-detail=')
+        self.client.logout()
+        self.assertEqual(self.client.get(url, **header).status_code, 302)
+
+    def test_bad_batch_never_falls_back_to_full_page(self):
+        for value in ('', '0', '-1', '1,x', '9' * 24, ','.join(['1'] * (PantryListView.BATCH_SIZE + 1))):
+            page = self.client.get(reverse('cooking:pantry'), HTTP_X_PANTRY_BATCH=value)
+            self.assertEqual(page.status_code, 400, value)
+
+    def test_only_real_shortages_get_red_background_in_rows_and_tiles(self):
+        group = ProductGroup.objects.create(name='Mleko', minimum_packages=0)
+        PantryProduct.objects.filter(pk=self.rice.pk).update(current_quantity=0)
+        PantryProduct.objects.filter(pk=self.milk.pk).update(group=group, current_package_count=2)
+        covered = PantryProduct.objects.create(name='Inne mleko', group=group)
+        gift = PantryProduct.objects.create(name='Prezent', one_off=True)
+        ids = f'{self.rice.pk},{covered.pk},{gift.pk}'
+        for params in ({}, {'uklad': 'kafelki'}):
+            page = self.client.get(reverse('cooking:pantry'), params, HTTP_X_PANTRY_BATCH=ids)
+            self.assertRegex(page.content.decode(), rf'is-missing" id="pantry-row-{self.rice.pk}"')
+            self.assertContains(page, 'is-missing', count=2 if params else 1)
+            self.assertContains(page, 'inna marka w domu' if not params else 'Inna marka w domu')
+            self.assertNotIn(self.milk.pk, self._rows(page))
 
     def test_groups_view_keeps_accordion(self):
         page = self.client.get(reverse('cooking:pantry'), {'widok': 'grupy', 'uklad': 'kafelki'})

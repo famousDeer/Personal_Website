@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Q
-from django.http import FileResponse, Http404, JsonResponse, QueryDict
+from django.http import FileResponse, Http404, HttpResponseBadRequest, JsonResponse, QueryDict
 from django.urls import reverse
 from django.utils.cache import patch_vary_headers
 from django.utils.http import urlencode
@@ -859,7 +859,8 @@ def pantry_row_context(product, card, batches, undated, last_purchase, receipt_n
     if not (empty or card['needs_restock'] or 'expiring' in flags):
         flags.append('ok')
 
-    if 'expired' in flags or (empty and not product.skips_restock and not card['group_covered']):
+    missing = empty and not product.skips_restock and not card['group_covered']
+    if 'expired' in flags or missing:
         level = 'danger'
     elif 'expiring' in flags or card['needs_restock'] or undated:
         level = 'warn'
@@ -877,6 +878,7 @@ def pantry_row_context(product, card, batches, undated, last_purchase, receipt_n
     return {
         'flags': ' '.join(flags),
         'level': level,
+        'missing': missing,
         'batches': batches,
         'undated': undated,
         'last_purchase': last_purchase,
@@ -891,12 +893,27 @@ def pantry_row_context(product, card, batches, undated, last_purchase, receipt_n
 
 
 class PantryListView(LoginRequiredMixin, View):
+    INITIAL_ROWS = 18
+    INITIAL_TILES = 6
+    BATCH_SIZE = 24
+
     def get(self, request, product_id=None):
+        if product_id is None and 'X-Pantry-Batch' in request.headers:
+            values = request.headers['X-Pantry-Batch'].split(',')
+            if len(values) > self.BATCH_SIZE or not all(
+                v.isascii() and v.isdigit() and len(v) <= 18 and int(v) > 0 for v in values
+            ):
+                return HttpResponseBadRequest()
+            response = self.render_pantry(request, batch_ids={int(v) for v in values})
+            response['X-Pantry-Batch'] = '1'
+            response['Cache-Control'] = 'no-store'
+            patch_vary_headers(response, ('X-Pantry-Batch', 'X-Pantry-Products'))
+            return response
         raw_ids = request.headers.get('X-Pantry-Products', '').split(',')
         ids = {int(value) for value in raw_ids[:250] if value.isascii() and value.isdigit() and len(value) <= 18}
         updated_ids = ids if product_id is None and ids and not self.has_server_filters(request.GET) else None
         response = self.render_pantry(request, product_id=product_id, updated_ids=updated_ids)
-        patch_vary_headers(response, ('X-Pantry-Detail',) if product_id else ('X-Pantry-Products',))
+        patch_vary_headers(response, ('X-Pantry-Detail',) if product_id else ('X-Pantry-Products', 'X-Pantry-Batch'))
         return response
 
     @staticmethod
@@ -904,23 +921,29 @@ class PantryListView(LoginRequiredMixin, View):
         return any(query.get(key, '').strip() for key in ('q', 'status', 'category'))
 
     @staticmethod
-    def render_pantry(request, *, product_id=None, updated_ids=None):
+    def render_pantry(request, *, product_id=None, updated_ids=None, batch_ids=None):
         today = timezone.localdate()
         detail_only = product_id is not None
         layout = 'tiles' if request.GET.get('uklad') == 'kafelki' else 'list'
         view_mode = 'grupy' if request.GET.get('widok') == 'grupy' else 'kategorie'
-        if detail_only:
+        if batch_ids is not None:
+            # Do oceny braku potrzebujemy też innych marek, ale prognozy i HTML
+            # tylko dla zamówionych produktów. Filtry już zastosowano w indeksie.
+            groups = PantryProduct.objects.filter(pk__in=batch_ids, group__isnull=False).order_by().values('group_id')
+            scope = Q(pk__in=batch_ids) | Q(group_id__in=groups)
+        elif detail_only:
             target = get_object_or_404(PantryProduct.objects.only('group_id'), pk=product_id)
             scope = Q(group_id=target.group_id) if target.group_id else Q(pk=target.pk)
         else:
             scope = Q()
         stock = PantryProduct.objects.select_related('group').filter(scope)
-        if view_mode == 'grupy':
+        if view_mode == 'grupy' and batch_ids is None:
             stock = stock.prefetch_related('group__products')
         all_products = list(stock)
-        search_query = '' if detail_only else request.GET.get('q', '').strip()
-        status_filter = '' if detail_only else request.GET.get('status', '').strip()
-        category_filter = '' if detail_only else request.GET.get('category', '').strip()
+        filters = {} if detail_only or batch_ids is not None else request.GET
+        search_query = filters.get('q', '').strip()
+        status_filter = filters.get('status', '').strip()
+        category_filter = filters.get('category', '').strip()
 
         products = all_products
         if search_query:
@@ -934,7 +957,8 @@ class PantryListView(LoginRequiredMixin, View):
         if category_filter:
             products = [product for product in products if (product.category or 'Bez kategorii') == category_filter]
 
-        visible_products = [p for p in products if not detail_only or p.pk == product_id]
+        requested = {product_id} if detail_only else batch_ids
+        visible_products = products if requested is None else [p for p in products if p.pk in requested]
         load_forecast_movements(visible_products, today)
         card_ids = None if updated_ids is None else set(updated_ids)
         if card_ids is not None:
@@ -947,7 +971,7 @@ class PantryListView(LoginRequiredMixin, View):
                 source=ProductCatalogEntry.SOURCE_OPEN_FOOD_FACTS,
                 status=ProductCatalogEntry.STATUS_FOUND,
                 lookup_barcode__in={product.barcode for product in detailed_products if product.barcode},
-            )
+            ).only('lookup_barcode', 'brand', 'image').order_by()
         }
 
         product_cards = []
@@ -995,7 +1019,6 @@ class PantryListView(LoginRequiredMixin, View):
             restock_in_days = (restock_date - today).days if restock_date else None
             batches = batches_by_product.get(product.pk, [])
             nearest = batches[0].expires_on if batches else None
-            detailed = card_ids is None or product.pk in card_ids
             card = {
                 'product': product,
                 'average_daily': average_daily,
@@ -1008,8 +1031,9 @@ class PantryListView(LoginRequiredMixin, View):
                 'price': prices.get(product.pk),
                 'expires_on': nearest,
                 'expires_in': (nearest - today).days if nearest else None,
-                'manual_consume_id': uuid4() if detailed else None,
-                'manual_purchase_id': uuid4() if detailed else None,
+                # Django wywołuje funkcję dopiero przy renderowaniu formularza.
+                'manual_consume_id': uuid4,
+                'manual_purchase_id': uuid4,
                 'group_covered': covered_by_group(product),
                 'group_packages': group_packages.get(product.group_id, 0),
             }
@@ -1033,6 +1057,12 @@ class PantryListView(LoginRequiredMixin, View):
                 matches_status = not status_filter or product.stock_status == status_filter
             if matches_status:
                 product_cards.append(card)
+
+        if batch_ids is not None:
+            return render(request, 'cooking/partials/pantry_section_products.html', {
+                'group': {'cards': product_cards}, 'pantry_layout': layout,
+                'view_mode': view_mode, 'quick_dates': quick_dates(today),
+            })
 
         # Dwa sposoby patrzenia na tę samą spiżarnię: po kategoriach (jak dotąd)
         # albo po grupach „ten sam produkt, inna firma”.
@@ -1073,11 +1103,24 @@ class PantryListView(LoginRequiredMixin, View):
             response['Cache-Control'] = 'no-store'
             return response
 
+        # Pełny indeks zostaje w DOM dla filtrów i sortowania. Formularze
+        # i zdjęcia tworzymy tylko na pierwszym ekranie lub w pobranej partii.
+        initial = PantryListView.INITIAL_TILES if layout == 'tiles' else PantryListView.INITIAL_ROWS
+        lazy = len(product_cards) > initial and request.GET.get('pelna') != '1'
+        if lazy:
+            remaining = 0 if view_mode == 'grupy' and not category_filter else initial
+            for group in product_groups:
+                for card in group['cards']:
+                    card['deferred'] = remaining <= 0
+                    remaining -= 1
+
         loose_products = [
             product for product in all_products if not product.group_id
         ]
         context = {
             'product_cards': product_cards,
+            'lazy_products': lazy,
+            'pantry_batch_size': PantryListView.BATCH_SIZE,
             'product_groups': product_groups,
             'view_mode': view_mode,
             'pantry_layout': layout,

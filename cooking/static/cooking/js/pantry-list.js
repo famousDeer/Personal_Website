@@ -163,6 +163,85 @@
         });
     }
 
+    // Filtry operują na całym indeksie. Dociągamy tylko formularze produktów
+    // blisko ekranu, w bieżącym porządku, bez ukrytych sekcji i zamkniętych grup.
+    let loading = false;
+    const observer = window.IntersectionObserver && new IntersectionObserver((entries) => {
+        const first = entries.find((entry) => entry.isIntersecting && entry.target.isConnected);
+        if (first) loadBatch(first.target);
+    }, { rootMargin: '480px 0px' });
+
+    function observeProducts() {
+        if (!observer || loading) return;
+        observer.disconnect();
+        if (list) selectAll('[data-pantry-load]:not([data-failed])', list).forEach((el) => observer.observe(el));
+    }
+
+    async function loadBatch(start) {
+        if (!list || !list.contains(start) || start.disabled) return;
+        const buttons = selectAll('[data-pantry-load]', list).filter((el) => el.getClientRects().length);
+        const index = buttons.indexOf(start);
+        if (index < 0) return;
+        const tiles = list.dataset.layout === 'tiles';
+        const limit = Number(list.closest('#pantry-products').dataset.batchSize);
+        const batch = buttons.slice(index, index + (tiles ? Math.min(9, limit) : limit))
+            .filter((el) => !el.disabled && (el === start || !el.hasAttribute('data-failed')));
+        const ids = batch.map((el) => el.dataset.pantryLoad);
+        observer?.disconnect();
+        loading = true;
+        batch.forEach((el) => {
+            el.disabled = true;
+            select('span', el).textContent = 'Wczytywanie…';
+        });
+        try {
+            const response = await fetch(window.location.href, {
+                credentials: 'same-origin',
+                headers: { 'X-Pantry-Batch': ids.join(',') },
+            });
+            if (!response.ok || response.redirected || response.headers.get('X-Pantry-Batch') !== '1') {
+                throw new Error('Brak partii produktów');
+            }
+            const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+            batch.forEach((el, i) => {
+                // Skan lub zapis mógł już podmienić wiersz na nowszy.
+                if (!el.isConnected) return;
+                const row = doc.getElementById(`pantry-row-${ids[i]}`);
+                const card = tiles && doc.getElementById(`product-${ids[i]}`);
+                if (!row || (tiles && !card)) return;
+                document.getElementById(row.id).replaceWith(row);
+                if (tiles) el.replaceWith(card);
+            });
+            apply(state.sort !== 'category');
+        } catch {
+            // Pozostaw przycisk ponowienia także przy utracie połączenia.
+        } finally {
+            batch.filter((el) => el.isConnected).forEach((el) => {
+                el.disabled = false;
+                el.dataset.failed = '1';
+                select('span', el).textContent = 'Ponów';
+            });
+            loading = false;
+            observeProducts();
+        }
+    }
+    document.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-pantry-load]');
+        if (button) loadBatch(button);
+    });
+
+    // Zamiast powielać listę luźnych produktów w każdej zamkniętej grupie.
+    document.addEventListener('show.bs.collapse', (event) => {
+        if (!event.target.matches('.pantry-group-edit')) return;
+        const picker = select('[data-add-products]', event.target);
+        if (!picker || picker.childElementCount) return;
+        const copy = select('[data-loose-products]').cloneNode(true);
+        selectAll('input', copy).forEach((input) => {
+            input.name = 'add_products';
+            input.checked = false;
+        });
+        picker.replaceChildren(...copy.children);
+    });
+
     function apply(reorder = false) {
         if (!list) {
             if (resultLine) resultLine.textContent = '0 produktów';
@@ -392,6 +471,7 @@
             flatTiles = list?.querySelector('[data-flat-tiles]');
             emptyState = list?.querySelector('[data-filter-empty]');
             indexRows();
+            observeProducts();
             if (detailId && !openDetail(detailId)) {
                 window.bootstrap.Offcanvas.getInstance(detail)?.hide();
             }
@@ -400,4 +480,5 @@
     });
 
     apply(!state.grouped || state.sort !== 'category');
+    observeProducts();
 })();

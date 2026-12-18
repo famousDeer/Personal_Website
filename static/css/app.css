@@ -3053,7 +3053,26 @@ a.pt-today-item:hover { border-color: var(--line-2); color: var(--ink-1); }
 .pt-row { position: relative; display: flex; align-items: center; gap: var(--sp-2); padding: 6px var(--sp-3) 6px var(--sp-3); border-top: 1px solid var(--line-1); }
 .pt-row:first-child { border-top: 0; }
 .pt-row::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: transparent; }
-.pt-row.is-danger::before { background: var(--expense); }
+.pt-row.is-danger:not(.is-missing)::before { background: var(--expense); }
+.pt-row.is-missing, .pt-tiles .pt-load.is-missing, .pantry-product-card.is-missing,
+#pantry-scanner .pantry-category-header:has([data-panel-badges] .is-empty) {
+    background: color-mix(in srgb, var(--expense) 14%, var(--surface-1));
+    border-color: color-mix(in srgb, var(--expense) 30%, var(--line-1));
+}
+.pt-row.is-missing :is(.pt-name, .pt-meta, .pt-identity), .pantry-product-card.is-missing h4 { color: var(--ink-1); }
+.pantry-product-card.is-empty::before { display: none; }
+#pantry-scanner .pantry-product-card.is-missing .pantry-product-stock-grid { background: var(--expense-bg); }
+#pantry-scanner .pantry-product-card.is-missing .pantry-product-stock-primary { background: transparent; }
+.pt-load {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+    width: 100%; min-height: 48px; color: var(--ink-1); background: transparent; border: 0;
+    text-align: left; font-weight: 600; overflow-wrap: anywhere;
+}
+.pt-load span { flex: none; font-size: var(--fs-sm); color: var(--accent); }
+.pt-tiles .pt-load {
+    min-height: 21rem; padding: var(--sp-4); flex-direction: column; justify-content: center;
+    border: 1px solid var(--line-1); border-radius: var(--r-lg); background: var(--surface-1);
+}
 .pt-row.is-warn::before { background: var(--cat-4); }
 .pt-row.is-muted { opacity: 0.6; }
 .pt-row-main {

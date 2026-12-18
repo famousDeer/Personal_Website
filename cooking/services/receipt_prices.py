@@ -129,6 +129,8 @@ def _lines(product_ids=None):
         .filter(Q(match_status=ReceiptLine.MATCH_AUTO) | Q(match_status=ReceiptLine.MATCH_CONFIRMED))
         .exclude(product=None)
         .select_related('receipt__store')
+        # Nie przenoś całego tekstu i dziennika paragonu dla każdej jego pozycji.
+        .defer('receipt__ocr_text', 'receipt__confirm_log')
     )
     if product_ids is not None:
         lines = lines.filter(product_id__in=product_ids)

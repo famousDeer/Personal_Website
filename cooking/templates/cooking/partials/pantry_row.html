@@ -6,11 +6,15 @@ Wiersz listy spiżarni (widok domyślny). Dotknięcie pobiera szczegóły do pan
 Atrybuty data-* służą do filtrów i sortowania bez przeładowania.
 Kontekst: card (słownik z PantryListView), product = card.product.
 {% endcomment %}
-<li class="pt-row is-{{ card.level }}" id="pantry-row-{{ product.id }}" data-pantry-row="{{ product.id }}"
+<li class="pt-row is-{{ card.level }}{% if card.missing %} is-missing{% endif %}" id="pantry-row-{{ product.id }}" data-pantry-row="{{ product.id }}"
     data-flags="{{ card.flags }}" data-group-id="{{ product.group_id|default_if_none:'' }}" data-category="{{ product.category|default:'Bez kategorii' }}" data-search="{{ card.search_text }}"
     data-name="{{ product.label|lower }}" data-days-left="{{ card.sort_days_left|unlocalize }}"
     data-expires="{{ card.sort_expires }}" data-buy="{{ card.sort_buy }}" data-last="{{ card.sort_last }}"
     data-usage="{{ card.sort_usage|unlocalize }}" data-price-change="{{ card.sort_price_change|unlocalize }}">
+    {% if pantry_layout != 'tiles' %}
+    {% if card.deferred %}
+        <button type="button" class="pt-load" data-pantry-load="{{ product.id }}">{{ product.label }}<span>Wczytaj</span></button>
+    {% else %}
     {% include 'cooking/partials/pantry_product_photo.html' with thumbnail_class='pt-thumb' placeholder_class='pt-thumb' %}
     <a class="pt-row-main" href="{% url 'cooking:pantry-product-details' product.id %}?next={{ request.get_full_path|urlencode:'' }}" data-open-detail="{{ product.id }}"
        aria-label="{{ product.label }}{% if product.group_id %}, grupa {{ product.group.name }}{% endif %} – szczegóły">
@@ -70,5 +74,7 @@ Kontekst: card (słownik z PantryListView), product = card.product.
                 <i class="bi bi-plus-lg" aria-hidden="true"></i>
             </button>
         </form>
+    {% endif %}
+    {% endif %}
     {% endif %}
 </li>
