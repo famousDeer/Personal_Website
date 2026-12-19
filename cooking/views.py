@@ -2036,15 +2036,25 @@ class DeletePantryProductView(LoginRequiredMixin, View):
 
 class PantryMovementView(LoginRequiredMixin, View):
     def post(self, request, product_id):
+        quick = request.headers.get('X-Pantry-Quick') == '1'
         try:
             with transaction.atomic():
-                product = self._record(request, product_id)
+                product = self._record(request, product_id, quick=quick)
         except (ValueError, IntegrityError) as exc:
+            if quick:
+                error = str(exc) if isinstance(exc, ValueError) else 'Nie udało się zapisać zmiany.'
+                return JsonResponse({'error': error}, status=400)
             product = get_object_or_404(PantryProduct, pk=product_id)
             messages.error(request, f'Nie udało się zapisać zmiany: {exc}')
+        if quick:
+            # Potwierdzenie nie czeka na prognozy i liczniki całej spiżarni.
+            return JsonResponse({
+                'id': product.pk, 'packages': product.current_package_count,
+                'quantity': product.current_quantity,
+            })
         return pantry_redirect_back(request, product)
 
-    def _record(self, request, product_id):
+    def _record(self, request, product_id, *, quick):
         product = get_object_or_404(
             PantryProduct.objects.select_for_update(),
             id=product_id,
@@ -2059,7 +2069,7 @@ class PantryMovementView(LoginRequiredMixin, View):
             if movement_type in (PantryMovement.CONSUME, PantryMovement.PURCHASE)
             else None
         ) or request.POST.get('operation_id')
-        operation_id = parse_scan_id(raw_operation_id) if raw_operation_id else None
+        operation_id = parse_scan_id(raw_operation_id) if raw_operation_id or quick else None
         raw_package_count = request.POST.get('package_count')
         packages_were_explicit = raw_package_count not in [None, '']
         if packages_were_explicit:
@@ -2093,7 +2103,8 @@ class PantryMovementView(LoginRequiredMixin, View):
                     or replay_requested_packages != movement_package_count
                 ):
                     raise ValueError('Identyfikator operacji został już użyty dla innej zmiany.')
-                messages.info(request, 'Ta operacja została już zapisana.')
+                if not quick:
+                    messages.info(request, 'Ta operacja została już zapisana.')
                 return product
         if product.current_package_count == 0 and product.current_quantity > 0:
             sync_package_count_from_quantity(product)
@@ -2158,7 +2169,8 @@ class PantryMovementView(LoginRequiredMixin, View):
         )
         if movement_type == PantryMovement.CONSUME and fulfilled_quantity > 0:
             reconcile(product)
-        messages.success(request, message)
+        if not quick:
+            messages.success(request, message)
 
         return product
 

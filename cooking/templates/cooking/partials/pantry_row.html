@@ -27,8 +27,8 @@ Kontekst: card (słownik z PantryListView), product = card.product.
                 </small>
             {% endif %}
             <small class="pt-meta">
-                {% if product.tracks_packages %}{{ product.current_package_count }} opak.{% if product.unit != 'szt' and product.unit != 'opak' %} · {{ product.current_quantity|qty }} {{ product.display_unit }}{% endif %}
-                {% else %}{{ product.current_quantity|qty }} {{ product.display_unit }}{% endif %}
+                {% if product.tracks_packages %}<span data-product-package-stock>{{ product.current_package_count }}</span> opak.{% if product.unit != 'szt' and product.unit != 'opak' %} · <span data-product-stock>{{ product.current_quantity|qty }}</span> {{ product.display_unit }}{% endif %}
+                {% else %}<span data-product-stock>{{ product.current_quantity|qty }}</span> {{ product.display_unit }}{% endif %}
                 {% if card.price and card.price.last %} · {{ card.price.last.regular }} zł/{{ card.price.last.unit }}{% if card.price.trend == 'up' %} <span class="pt-up" title="drożej niż poprzednio">▲</span>{% elif card.price.trend == 'down' %} <span class="pt-down" title="taniej niż poprzednio">▼</span>{% endif %}{% endif %}
             </small>
         </span>
@@ -58,7 +58,10 @@ Kontekst: card (słownik z PantryListView), product = card.product.
         </form>
     {% endif %}
     {% if product.tracks_packages %}
-        <form method="post" action="{% url 'cooking:pantry-movement' product.id %}" class="pt-quick"
+        <form method="post" action="{% url 'cooking:pantry-movement' product.id %}" class="pt-quick" data-no-busy
+              data-stock-stepper="{{ product.pk|unlocalize }}" data-stock-packages="{{ product.current_package_count|unlocalize }}"
+              data-stock-quantity="{{ product.current_quantity|unlocalize }}" data-scan-size="{{ product.quantity_per_scan|unlocalize }}"
+              {% if product.skips_restock or card.group_covered %}data-skip-missing{% endif %}
               data-partial="#pantry-row-{{ product.id }}, #product-{{ product.id }}, #pantry-today{% if view_mode == 'grupy' %}, [data-panel-badges]{% endif %}{% if product.group_id %}, [data-group-id=&quot;{{ product.group_id }}&quot;]{% endif %}">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ request.get_full_path }}">

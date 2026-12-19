@@ -273,9 +273,10 @@ Kontekst: card (słownik z PantryListView), product = card.product.
         </summary>
         <div class="pantry-product-manual-body">
             <form method="post" action="{% url 'cooking:pantry-movement' product.id %}" class="pantry-stepper-form"
-                  data-manual-movement-form data-no-busy
+                  data-manual-movement-form data-no-busy data-stock-stepper="{{ product.pk|unlocalize }}"
+                  {% if product.skips_restock or card.group_covered %}data-skip-missing{% endif %}
                   data-partial="#product-{{ product.id }}, #pantry-metrics, [data-panel-badges], #pantry-row-{{ product.id }}, #pantry-today{% if product.group_id %}, [data-group-id=&quot;{{ product.group_id }}&quot;]{% endif %}"
-                  data-optimistic="pantry-movement">
+                  >
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ pantry_next|default:request.get_full_path }}">
                 <input type="hidden" name="operation_id_consume" value="{{ card.manual_consume_id }}">

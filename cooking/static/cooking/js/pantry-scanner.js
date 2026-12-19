@@ -2845,185 +2845,169 @@
         button.addEventListener('click', startScanner);
     });
 
-    // Operacje ręczne: stepper "− [ilość] +" wysyłany w tle (data-partial,
-    // static/js/app-actions.js). Stan na kafelku zmienia się od razu, zanim
-    // serwer odpowie; odpowiedź podmienia kafelek na dokładny (prognoza,
-    // znacznik stanu, grupa).
-    if (window.AppPartial) {
-        const numberFormat = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 2 });
-        const readAmount = (input) => Number(String(input?.value ?? '').replace(',', '.'));
+    // Każdy produkt ma własną kolejkę. Tylko potwierdzony stan jest bazą
+    // podglądu; odpowiedź na wcześniejszy klik nie cofa następnych dotknięć.
+    if (window.AppPartial && window.fetch && window.DOMParser) {
+        const pending = new Map();
+        const chosenAmount = new Map();
+        const changed = new Set();
+        const readAmount = (input) => Number(input.value.replace(',', '.'));
+        let refreshTimer;
+        let refreshController;
 
-        // Zmiana na ekranie liczona od tego, co kafelek już pokazuje (dataset),
-        // więc kilka dotknięć pod rząd sumuje się, a cofnięcie wraca krok wstecz.
-        const showStockChange = (card, type, amount, isPackages) => {
-            const sign = type === 'consume' ? -1 : 1;
-            const size = Number(card.dataset.scanSize) || 0;
-            const before = {
-                packages: card.dataset.stockPackages,
-                quantity: card.dataset.stockQuantity,
-            };
-            let packages = Number(before.packages) || 0;
-            let quantity = Number(before.quantity) || 0;
-            if (isPackages) {
-                packages = Math.max(0, packages + sign * amount);
-                quantity = Math.max(0, quantity + sign * amount * size);
-            } else {
-                quantity = Math.max(0, Math.round((quantity + sign * amount) * 100) / 100);
-            }
-            if (quantity === 0) {
-                packages = 0;
-            }
-            const packageEl = select('[data-product-package-stock]', card);
-            const quantityEl = select('[data-product-stock]', card);
-            const texts = [packageEl?.textContent, quantityEl?.textContent];
-            if (packageEl && isPackages && packageEl.textContent.trim() !== '—') {
-                packageEl.textContent = numberFormat.format(packages);
-            }
-            if (quantityEl) {
-                quantityEl.textContent = numberFormat.format(quantity);
-            }
-            card.dataset.stockPackages = String(packages);
-            card.dataset.stockQuantity = String(quantity);
-            card.classList.remove('is-stock-changed');
-            void card.offsetWidth;
-            card.classList.add('is-stock-changed');
-            return () => {
-                if (packageEl) {
-                    packageEl.textContent = texts[0];
-                }
-                if (quantityEl) {
-                    quantityEl.textContent = texts[1];
-                }
-                card.dataset.stockPackages = before.packages;
-                card.dataset.stockQuantity = before.quantity;
-                card.classList.remove('is-stock-changed');
-            };
-        };
-
-        window.AppPartial.optimistic['pantry-movement'] = (form, submitter) => {
-            const card = form.closest('.pantry-product-card');
-            const input = select('[data-stepper-amount]', form);
-            const type = submitter?.value || select('input[name="movement_type"]', form)?.value;
-            const amount = readAmount(input);
-            if (!card || !input || !type || !(amount > 0)) {
-                return null;
-            }
-            // Zmiana dotknięta w trakcie wysyłki była już pokazana na kafelku.
-            if (form.dataset.alreadyShown === '1') {
-                delete form.dataset.alreadyShown;
-                return null;
-            }
-            return showStockChange(card, type, amount, input.name === 'package_count');
-        };
-
-        // --- Stepper -------------------------------------------------------
-        // Kilka szybkich dotknięć: pierwsze idzie od razu, kolejne w trakcie
-        // wysyłki zbierają się w jedną zmianę netto (+1 +1 −1 = +1) i idą
-        // zaraz po odpowiedzi. Wpisana ilość zostaje w polu po podmianie
-        // kafelka, dopóki strona jest otwarta.
-        const pending = new Map();      // id produktu -> suma zmian ze znakiem
-        const chosenAmount = new Map(); // id produktu -> ilość wpisana w pole
-
-        const cardFormFor = (productId) => document.querySelector(`#product-${CSS.escape(productId)} [data-manual-movement-form]`);
-        const productIdOf = (form) => form.closest('.pantry-product-card')?.id.replace('product-', '');
-
-        const labelButtons = (form) => {
+        function labelButtons(form) {
             const input = select('[data-stepper-amount]', form);
             input.style.setProperty('--len', String(Math.max(1, input.value.length)));
             const unit = select('.pantry-stepper-unit', form)?.textContent.trim() || '';
             const amount = readAmount(input);
-            const shown = amount > 0 ? numberFormat.format(amount) : '';
+            const shown = amount > 0 ? formatNumber(amount) : '';
             selectAll('[data-stepper-label]', form).forEach((button) => {
                 button.setAttribute('aria-label', `${button.dataset.stepperLabel} ${shown} ${unit}`.replace(/\s+/g, ' ').trim());
             });
-        };
+        }
 
-        const flushPending = (productId) => {
-            const net = pending.get(productId);
-            const form = cardFormFor(productId);
-            if (!net || !form || form.dataset.submitting) {
-                if (!net) {
-                    pending.delete(productId);
+        function preview(id, stock) {
+            let { packages, quantity, size, queue } = stock;
+            for (const { delta, field } of queue) {
+                if (field === 'package_count') {
+                    if (!packages && quantity > 0) packages = Math.ceil(quantity / size);
+                    packages = Math.max(0, packages + delta);
+                    quantity += delta * size;
+                } else {
+                    quantity += delta;
                 }
-                return;
+                quantity = Math.max(0, Math.round(quantity * 100) / 100);
+                if (!quantity) packages = 0;
             }
-            pending.delete(productId);
-            const input = select('[data-stepper-amount]', form);
-            const button = select(`.pantry-stepper-btn[value="${net < 0 ? 'consume' : 'purchase'}"]`, form);
-            const typed = input.value;
-            input.value = String(Math.round(Math.abs(net) * 100) / 100);
-            form.dataset.alreadyShown = '1';
-            form.requestSubmit(button);
-            // Dane poszły (FormData powstaje od razu) - w polu wraca wpisana ilość.
-            input.value = typed;
-        };
+            const saving = queue.length > 0;
+            selectAll(`[data-stock-stepper="${id}"]`).forEach((form) => {
+                const item = form.closest('.pt-row, .pantry-product-card');
+                const base = form.closest('[data-stock-quantity]').dataset;
+                base.stockPackages = String(stock.packages);
+                base.stockQuantity = String(stock.quantity);
+                const count = select('[data-product-package-stock]', item);
+                const total = select('[data-product-stock]', item);
+                if (count && count.textContent.trim() !== '—') count.textContent = formatNumber(packages);
+                if (total) total.textContent = formatNumber(quantity);
+                const minus = select('.pt-step[value="consume"]', form);
+                if (minus) minus.disabled = packages <= 0;
+                item.classList.toggle('is-missing', !quantity && !form.hasAttribute('data-skip-missing'));
+                item.classList.toggle('is-stock-changed', saving);
+                form.toggleAttribute('data-submitting', saving);
+                form.setAttribute('aria-busy', String(saving));
+                const status = select('.pt-key, .pantry-stock-badge', item);
+                if (status) {
+                    status.setAttribute('role', 'status');
+                    status.textContent = saving ? 'Zapisywanie…' : stock.failed ? 'Sprawdź stan' : 'Zapisano';
+                }
+            });
+        }
 
-        // Kafelek po odpowiedzi serwera: pokaż jeszcze niewysłane dotknięcia
-        // i wyślij je; przywróć wpisaną ilość.
+        // Kosztowną prognozę, grupy i pasek „dziś” odbieramy raz po serii.
+        async function refreshStock() {
+            const controller = new AbortController();
+            refreshController = controller;
+            try {
+                const headers = window.AppPartial.pantryHeaders({
+                    'X-Pantry-Products': changed.size <= 250 ? [...changed].join(',') : '',
+                });
+                const response = await fetch(window.location.href, { headers, signal: controller.signal, cache: 'no-store' });
+                if (!response.ok || response.redirected) throw new Error();
+                const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+                if (controller.signal.aborted) return;
+                const selector = window.AppPartial.responseSelector(response, doc,
+                    '#pantry-products, #pantry-today, #pantry-category-filters');
+                if (!doc.getElementById('pantry-today')) throw new Error();
+                changed.clear();
+                window.AppPartial.apply(doc, selector);
+            } catch {
+                if (!controller.signal.aborted) {
+                    window.AppToast.show('Nie udało się odświeżyć prognoz. Odśwież spiżarnię.', { tone: 'warning' });
+                }
+            }
+        }
+
+        async function save(id, stock) {
+            while (stock.queue.length) {
+                const { url, body, field, delta } = stock.queue[0];
+                body.set(field, String(Math.abs(delta)));
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST', body, keepalive: true, headers: { 'X-Pantry-Quick': '1' },
+                    });
+                    const data = await response.json();
+                    if (!response.ok || String(data.id) !== id) throw new Error(data.error);
+                    stock.quantity = Number(data.quantity);
+                    stock.packages = data.packages;
+                    stock.queue.shift();
+                } catch (error) {
+                    stock.failed = true;
+                    stock.queue.length = 0;
+                    window.AppToast.show('Nie potwierdzono zmiany. Sprawdź stan przed ponowieniem.', { tone: 'danger' });
+                }
+                preview(id, stock);
+            }
+            pending.delete(id);
+            if (!pending.size) refreshTimer = setTimeout(refreshStock, 120);
+        }
+
+        // Obsługa przed ogólnym mechanizmem data-partial; bez JS nadal działa POST.
+        document.addEventListener('submit', (event) => {
+            const form = event.target;
+            const id = form.dataset.stockStepper;
+            const type = event.submitter?.value;
+            if (!id || !type || event.defaultPrevented) return;
+            event.preventDefault();
+            const body = new FormData(form);
+            const field = body.has('package_count') ? 'package_count' : 'quantity';
+            const delta = Number(body.get(field)) * (type === 'consume' ? -1 : 1);
+            const base = form.closest('[data-stock-quantity]').dataset;
+            const stock = pending.get(id) || {
+                packages: Number(base.stockPackages), quantity: Number(base.stockQuantity),
+                size: Number(base.scanSize), queue: [],
+            };
+            const last = stock.queue.at(-1);
+            const sum = Math.round(((last?.delta || 0) + delta) * 100) / 100;
+            // Nie łącz zakupu ze zużyciem ani nie zmieniaj już wysłanej operacji.
+            if (stock.queue.length > 1 && last.field === field && last.delta * delta > 0 && Math.abs(sum) <= 9999) {
+                last.delta = sum;
+            } else {
+                body.set('movement_type', type);
+                body.set('operation_id_' + type, makeScanId());
+                stock.queue.push({ url: form.action, body, field, delta });
+            }
+            clearTimeout(refreshTimer);
+            refreshController?.abort();
+            changed.add(id);
+            preview(id, stock);
+            if (!pending.has(id)) {
+                pending.set(id, stock);
+                save(id, stock);
+            }
+        }, true);
+
+        window.addEventListener('beforeunload', (event) => {
+            if (pending.size) {
+                event.preventDefault();
+                event.returnValue = true;
+            }
+        });
+
         document.addEventListener('partial:swapped', () => {
-            chosenAmount.forEach((value, productId) => {
-                const input = document.querySelector(`#product-${CSS.escape(productId)} [data-stepper-amount]`);
-                if (input && input.value !== value) {
+            pending.forEach((stock, id) => preview(id, stock));
+            chosenAmount.forEach((value, id) => {
+                const input = select(`#product-${id} [data-stepper-amount]`);
+                if (input) {
                     input.value = value;
                     labelButtons(input.form);
                 }
             });
-            pending.forEach((net, productId) => {
-                const form = cardFormFor(productId);
-                const card = form?.closest('.pantry-product-card');
-                const input = form?.querySelector('[data-stepper-amount]');
-                if (card && input) {
-                    showStockChange(card, net < 0 ? 'consume' : 'purchase', Math.abs(net), input.name === 'package_count');
-                }
-                flushPending(productId);
-            });
         });
-
-        document.addEventListener('click', (event) => {
-            const button = event.target.closest('.pantry-stepper-btn');
-            const form = button?.form;
-            if (!form || !form.matches('[data-manual-movement-form]')) {
-                return;
-            }
-            const input = select('[data-stepper-amount]', form);
-            const amount = readAmount(input);
-            if (!(amount > 0) || !input.checkValidity()) {
-                event.preventDefault();
-                input.reportValidity();
-                return;
-            }
-            if (!form.dataset.submitting && !pending.has(productIdOf(form))) {
-                return; // zwykła wysyłka w tle przez app-actions.js
-            }
-            // Wysyłka trwa: pokaż zmianę od razu i dołóż ją do kolejki.
-            event.preventDefault();
-            const productId = productIdOf(form);
-            const sign = button.value === 'consume' ? -1 : 1;
-            pending.set(productId, (pending.get(productId) || 0) + sign * amount);
-            const card = form.closest('.pantry-product-card');
-            showStockChange(card, button.value, amount, input.name === 'package_count');
-            if (!form.dataset.submitting) {
-                flushPending(productId);
-            }
-        });
-
-        // Po nieudanej wysyłce (brak odpowiedzi) kafelek zostaje ten sam -
-        // kolejka rusza, gdy formularz znów jest wolny.
-        setInterval(() => {
-            pending.forEach((net, productId) => {
-                const form = cardFormFor(productId);
-                if (form && !form.dataset.submitting) {
-                    flushPending(productId);
-                }
-            });
-        }, 250);
 
         document.addEventListener('input', (event) => {
             const input = event.target.closest?.('[data-stepper-amount]');
-            if (!input || !input.form?.matches('[data-manual-movement-form]')) {
-                return;
-            }
-            chosenAmount.set(productIdOf(input.form), input.value);
+            if (!input || !input.form?.matches('[data-manual-movement-form]')) return;
+            chosenAmount.set(input.form.dataset.stockStepper, input.value);
             labelButtons(input.form);
         });
 

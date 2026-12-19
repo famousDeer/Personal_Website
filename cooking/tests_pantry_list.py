@@ -1,5 +1,6 @@
 """Lista spiżarni „na co dzień”: wiersze z data-*, pasek „dziś”, filtry stanu po stronie serwera."""
 import re
+from uuid import uuid4
 from datetime import timedelta
 from decimal import Decimal
 
@@ -194,6 +195,37 @@ class PantryListTests(TestCase):
         self.assertNotContains(tiles, 'data-open-detail=')
         self.client.logout()
         self.assertEqual(self.client.get(url, **header).status_code, 302)
+
+    def test_quick_stock_ack_is_idempotent_and_does_not_render_the_list(self):
+        url = reverse('cooking:pantry-movement', args=[self.yogurt.pk])
+        payload = {'movement_type': 'purchase', 'package_count': '2', 'operation_id_purchase': str(uuid4())}
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(url, payload, HTTP_X_PANTRY_QUICK='1')
+        self.assertEqual(response.json(), {'id': self.yogurt.pk, 'packages': 3, 'quantity': '1200.00'})
+        self.assertFalse(any('receipt_lines' in q['sql'] for q in queries))
+        self.assertFalse(response.templates)
+        replay = self.client.post(url, payload, HTTP_X_PANTRY_QUICK='1')
+        self.assertEqual(replay.json(), response.json())
+        self.assertEqual(self.yogurt.movements.count(), 1)
+        consumed = self.client.post(url, {
+            'movement_type': 'consume', 'package_count': '4', 'operation_id_consume': str(uuid4()),
+        }, HTTP_X_PANTRY_QUICK='1')
+        self.assertEqual(consumed.json(), {'id': self.yogurt.pk, 'packages': 0, 'quantity': '0.00'})
+        self.assertFalse(self.yogurt.batches.exists())
+        self.assertEqual(self.yogurt.movements.count(), 2)
+
+    def test_quick_stock_rejects_bad_requests_without_changing_stock(self):
+        url = reverse('cooking:pantry-movement', args=[self.rice.pk])
+        for extra in ({}, {'operation_id_purchase': str(uuid4()), 'package_count': '-1'}):
+            payload = {'movement_type': 'purchase', 'package_count': '1', **extra}
+            response = self.client.post(url, payload, HTTP_X_PANTRY_QUICK='1')
+            self.assertEqual(response.status_code, 400)
+            self.assertIn('error', response.json())
+        self.assertFalse(self.rice.movements.exists())
+        self.rice.refresh_from_db()
+        self.assertEqual(self.rice.current_quantity, 3)
+        self.client.logout()
+        self.assertEqual(self.client.post(url, payload, HTTP_X_PANTRY_QUICK='1').status_code, 302)
 
     def test_bad_batch_never_falls_back_to_full_page(self):
         for value in ('', '0', '-1', '1,x', '9' * 24, ','.join(['1'] * (PantryListView.BATCH_SIZE + 1))):
