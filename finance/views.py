@@ -1472,14 +1472,14 @@ def _previous_month_totals(account, month_date, days_passed):
 class DashboardView(View):
     def get(self, request):
         active_account = get_active_finance_account(request)
-        real_today = timezone.now().date()
+        real_today = timezone.localdate()
         selected_month_str = request.GET.get('month')
 
         if selected_month_str:
             try:
                 year, month = map(int, selected_month_str.split('-'))
                 current_month_date = date(year, month, 1)
-            except ValueError:
+            except (ValueError, OverflowError):
                 current_month_date = month_start(real_today)
         else:
             current_month_date = month_start(real_today)
@@ -1570,9 +1570,15 @@ class DashboardView(View):
         income_amounts = [float(item['total']) for item in income_by_source]
         income_rows = _ranking_rows(income_sources, income_amounts)
         balance = monthly_record.total_income - monthly_record.total_expense
-        recent_incomes = income_records.order_by('-date')[:5]
-        recent_expenses = expense_rows.exclude(category=INVESTMENT_CATEGORY).order_by('-date')[:5]
-        recent_investments = expense_rows.filter(category=INVESTMENT_CATEGORY).order_by('-date')[:5]
+        recent_incomes = income_records.order_by('-date', '-pk')[:5]
+        recent_expenses = expense_rows.exclude(category=INVESTMENT_CATEGORY).order_by('-date', '-pk')[:5]
+        recent_investments = expense_rows.filter(category=INVESTMENT_CATEGORY).order_by('-date', '-pk')[:5]
+        activity = [
+            {'kind': kind, 'record': record}
+            for kind, records in (('expense', recent_expenses), ('invest', recent_investments), ('income', recent_incomes))
+            for record in records
+        ]
+        activity.sort(key=lambda item: item['record'].date, reverse=True)
 
         savings_rate = 0
         if monthly_record.total_income > 0:
@@ -1589,16 +1595,18 @@ class DashboardView(View):
             if normal_days:
                 adjusted_daily_avg = sum(normal_days) / len(normal_days)
 
-        selected_category_total = sum(
-            (item['total'] for item in expenses_by_category if item['category'] in selected_cost_categories),
-            Decimal('0'),
-        )
-        if INVESTMENT_CATEGORY in selected_cost_categories:
-            selected_category_total += investment_total
+        totals = {item['category']: item['total'] for item in expenses_by_category}
+        totals[INVESTMENT_CATEGORY] = investment_total
+        category_choices = [
+            {'name': name, 'total': totals.get(name, Decimal('0')), 'selected': name in selected_cost_categories}
+            for name in available_expense_categories
+        ]
+        category_choices.sort(key=lambda choice: choice['total'], reverse=True)
+        selected_category_total = sum((c['total'] for c in category_choices if c['selected']), Decimal('0'))
 
         projected_expense = float(spending_total) + (adjusted_daily_avg * (days_in_month_count - days_passed))
 
-        previous = _previous_month_totals(active_account, current_month_date, days_passed)
+        previous = _previous_month_totals(active_account, current_month_date, days_passed) if current_month_date > date.min else None
         if previous:
             changes = {
                 'income': _period_change(monthly_record.total_income, previous['income'], higher_is_better=True),
@@ -1611,6 +1619,10 @@ class DashboardView(View):
 
         context = {
             'current_month': monthly_record.date,
+            'previous_month': current_month_date - timedelta(days=1) if current_month_date > date.min else None,
+            'next_month': current_month_date + timedelta(days=days_in_month_count) if current_month_date < date(9999, 12, 1) else None,
+            'category_choices': category_choices,
+            'activity': activity,
             'current_month_filter': current_month_date.strftime('%Y-%m'),
             'months': [month for month in available_months if month.date != month_start(real_today)],
             'selected_empty_month': monthly_record.pk is None and current_month_date != month_start(real_today),
@@ -1648,6 +1660,20 @@ class DashboardView(View):
         return render(request, 'finance/dashboard.html', context)
 
 
+def _filter_list_month(records, account, month_filter):
+    """Miesiąc bez operacji ma pozostać wybrany bez tworzenia rekordu."""
+    months = list(Monthly.objects.filter(account=account).order_by('-date'))
+    try:
+        selected = datetime.strptime(month_filter, '%Y-%m').date()
+    except ValueError:
+        return records, months
+    month = next((item for item in months if item.date == selected), None)
+    if month is None:
+        months.insert(0, Monthly(date=selected))
+        return records.none(), months
+    return records.filter(month=month), months
+
+
 @method_decorator(login_required, name='dispatch')
 class ExpenseListView(View):
     def get(self, request):
@@ -1665,18 +1691,7 @@ class ExpenseListView(View):
             'investment_funding',
         )
 
-        if month_filter:
-            try:
-                month_date = datetime.strptime(month_filter, '%Y-%m').date()
-                month_obj = Monthly.objects.filter(
-                    account=active_account,
-                    date__year=month_date.year,
-                    date__month=month_date.month,
-                ).first()
-                if month_obj:
-                    records = records.filter(month=month_obj)
-            except ValueError:
-                pass
+        records, months = _filter_list_month(records, active_account, month_filter)
 
         if date_filter:
             try:
@@ -1707,8 +1722,6 @@ class ExpenseListView(View):
         )
         if 'Koszty zycia' not in categories:
             categories.append('Koszty zycia')
-        months = Monthly.objects.filter(account=active_account).order_by('-date')
-
         expenses_page = Paginator(regular_expenses, per_page_view).get_page(request.GET.get('page'))
         qs = request.GET.copy()
         qs.pop('page', None)
@@ -1975,18 +1988,7 @@ class IncomeListView(View):
 
         incomes = Income.objects.filter(account=active_account).select_related('month', 'linked_expense')
 
-        if month_filter:
-            try:
-                month_date = datetime.strptime(month_filter, '%Y-%m').date()
-                month_obj = Monthly.objects.filter(
-                    account=active_account,
-                    date__year=month_date.year,
-                    date__month=month_date.month,
-                ).first()
-                if month_obj:
-                    incomes = incomes.filter(month=month_obj)
-            except ValueError:
-                pass
+        incomes, months = _filter_list_month(incomes, active_account, month_filter)
 
         if source_filter:
             incomes = incomes.filter(source=source_filter)
@@ -1999,8 +2001,6 @@ class IncomeListView(View):
         querystring.pop('page', None)
 
         sources = Income.objects.filter(account=active_account).order_by('source').values_list('source', flat=True).distinct()
-        months = Monthly.objects.filter(account=active_account).order_by('-date')
-
         context = {
             'incomes': page_obj,
             'page_obj': page_obj,

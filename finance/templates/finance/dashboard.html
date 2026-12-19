@@ -1,14 +1,15 @@
 {% extends 'finance/index.html' %}
-{% load ui %}
+{% load ui static humanize l10n %}
 
 {% block title %}Panel finansowy{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'finance/css/dashboard.css' %}">{% endblock %}
 
 {% block content_finance %}
 
 {% comment %} Nazwa konta jest już w przełączniku wyżej, więc nagłówek nie powtarza jej
    po raz drugi. Bilans - liczba, dla której otwiera się tę stronę - dostaje
    rolę głównej metryki zamiast drobnego dopisku pod tytułem. {% endcomment %}
-<div class="u-page-head">
+<div class="u-page-head fd-head">
     <div>
         <span class="u-eyebrow"><i class="bi bi-wallet2" aria-hidden="true"></i>Finanse</span>
         {% now "Y" as this_year %}
@@ -21,13 +22,13 @@
     </div>
 
     <div class="u-page-actions">
-        <form method="get" action="." class="d-flex align-items-center gap-2">
-            {% for category in selected_cost_categories %}
-                <input type="hidden" name="cost_category" value="{{ category }}">
-            {% endfor %}
+        <form method="get" action="." class="fd-period" id="finance-period">
+            {% if previous_month %}
+                <a class="fd-arrow" href="{% querystring month=previous_month|date:'Y-m' %}" aria-label="Poprzedni miesiąc"><i class="bi bi-chevron-left"></i></a>
+            {% endif %}
             <div class="u-account-switch">
                 <label for="month-select">Miesiąc</label>
-                <select id="month-select" name="month" onchange="this.form.submit()">
+                <select id="month-select" name="month" aria-label="Wybierz miesiąc" onchange="this.form.submit()">
                     {% now "Y-m" as current_ym %}
                     <option value="{{ current_ym }}" {% if not current_month_filter or current_month_filter == current_ym %}selected{% endif %}>
                         Bieżący
@@ -40,6 +41,9 @@
                     {% endfor %}
                 </select>
             </div>
+            {% if next_month %}
+                <a class="fd-arrow" href="{% querystring month=next_month|date:'Y-m' %}" aria-label="Następny miesiąc"><i class="bi bi-chevron-right"></i></a>
+            {% endif %}
         </form>
         <a href="{% url 'finance:add_expense' %}" class="u-btn u-btn-expense"><i class="bi bi-dash-circle"></i> Wydatek</a>
         <a href="{% url 'finance:add_income' %}" class="u-btn u-btn-income"><i class="bi bi-plus-circle"></i> Przychód</a>
@@ -47,7 +51,6 @@
     </div>
 </div>
 
-{% load humanize %}
 <div class="u-metric-grid finance-overview mb-4">
         <div class="u-metric is-income">
             <div class="u-metric-label"><i class="bi bi-arrow-up-circle"></i> Przychody</div>
@@ -69,7 +72,8 @@
         </div>
 </div>
 
-<div class="u-card u-card-pad mb-4">
+<div class="fd-insights mb-4">
+<div class="u-card u-card-pad">
     <div class="u-section-head">
         <div>
             <h2 class="u-section-title">Przebieg miesiąca</h2>
@@ -82,77 +86,35 @@
     {% include 'finance/partials/chart_table_toggle.html' with id='incomeExpenseChartTable' %}
 </div>
 
-<div class="row mb-4 animate-fade-in-up position-relative" style="animation-delay: 0.05s; z-index: 20;">
-    <div class="col-12">
-        <div class="card border-0 shadow-sm action-card h-100 overflow-visible">
-            <div class="card-body p-3">
-                <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap">
-                    <div class="d-flex align-items-center flex-grow-1">
-                        <div class="icon-box bg-success-subtle text-success me-3" style="width: 50px; height: 50px;">
-                            <i class="bi bi-cash-stack fs-4"></i>
-                        </div>
-                        <div class="flex-grow-1">
-                            <h6 class="text-muted text-uppercase small fw-bold mb-1">Wybrane kategorie</h6>
-                            <div class="d-flex align-items-center flex-wrap gap-2">
-                                <h4 class="mb-0 fw-bold me-2">
-                                    {{ selected_category_total|floatformat:2 }} zł
-                                </h4>
-                                {% if selected_cost_categories %}
-                                    <span class="badge rounded-pill bg-success-subtle text-success">
-                                        {{ selected_cost_categories|length|pl:"wybrana,wybrane,wybranych" }}
-                                    </span>
-                                {% else %}
-                                    <span class="badge rounded-pill bg-light text-muted border">
-                                        Brak kategorii
-                                    </span>
-                                {% endif %}
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="dropdown position-relative">
-                        <button class="btn btn-sm btn-outline-secondary rounded-pill px-3" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
-                            <i class="bi bi-funnel me-1"></i> Kategorie
-                        </button>
-                        <div class="dropdown-menu dropdown-menu-end shadow border-0 p-3" style="min-width: 290px; z-index: 1085;">
-                            <form method="get" class="d-flex flex-column gap-2">
-                                <input type="hidden" name="month" value="{{ current_month_filter }}">
-                                <div class="small text-uppercase fw-bold text-muted mb-1">Podliczaj wybrane kategorie</div>
-                                <div class="category-picker-list pe-1" style="max-height: 260px; overflow-y: auto;">
-                                    {% for category in available_expense_categories %}
-                                        <label class="dropdown-item-text d-flex align-items-center gap-2 small py-1">
-                                            <input
-                                                class="form-check-input mt-0"
-                                                type="checkbox"
-                                                name="cost_category"
-                                                value="{{ category }}"
-                                                {% if category in selected_cost_categories %}checked{% endif %}>
-                                            <span>{{ category }}</span>
-                                        </label>
-                                    {% endfor %}
-                                </div>
-                                <div class="d-flex gap-2 mt-2">
-                                    <button type="submit" class="btn btn-sm btn-primary w-100 rounded-pill">Zastosuj</button>
-                                    <a href="{% url 'finance:dashboard' %}{% if current_month_filter %}?month={{ current_month_filter }}{% endif %}" class="btn btn-sm btn-soft-neutral w-100 rounded-pill">Reset</a>
-                                </div>
-                            </form>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="d-flex flex-wrap gap-2 mt-3">
-                    {% for category in selected_cost_categories %}
-                        <span class="badge rounded-pill bg-success-subtle text-success px-3 py-2">{{ category }}</span>
-                    {% empty %}
-                        <span class="text-muted small">Wybierz co najmniej jedną kategorię, aby zobaczyć podsumowanie.</span>
-                    {% endfor %}
-                </div>
-            </div>
-        </div>
+<section class="u-card u-card-pad fd-picker" aria-labelledby="fd-picker-title" data-cost-picker>
+    <div class="u-section-head">
+        <h2 class="u-section-title" id="fd-picker-title">Wybrane kategorie</h2>
+        <a href="?month={{ current_month_filter }}" class="fd-reset">Domyślne</a>
     </div>
+    <div class="fd-sum" aria-live="polite">
+        <strong data-cost-total>{{ selected_category_total|floatformat:2 }} zł</strong>
+        <span data-cost-count>Wybrano: {{ selected_cost_categories|length }}</span>
+    </div>
+    <div class="fd-picker-tools" hidden>
+        <input type="search" class="form-control" placeholder="Szukaj kategorii" aria-label="Szukaj kategorii">
+        <button type="button" class="u-btn u-btn-ghost" data-cost-clear>Wyczyść</button>
+    </div>
+    <button class="fd-selected" type="button" aria-pressed="false" hidden>Tylko wybrane</button>
+    <input form="finance-period" type="hidden" name="cost_category" value="">
+    <div class="fd-choices">
+        {% for choice in category_choices %}
+            <label>
+                <input form="finance-period" class="form-check-input" type="checkbox" name="cost_category"
+                    value="{{ choice.name }}" data-total="{{ choice.total|floatformat:'2u' }}" {% if choice.selected %}checked{% endif %}>
+                <span>{{ choice.name }}</span><strong>{{ choice.total|floatformat:2 }} zł</strong>
+            </label>
+        {% endfor %}
+        <p data-cost-empty hidden>Brak pasujących kategorii.</p>
+    </div>
+    <noscript><button form="finance-period" class="u-btn u-btn-ghost">Podlicz kategorie</button></noscript>
+</section>
 </div>
 
-{% load l10n %}
 <div class="u-metric-grid mb-4">
         <div class="u-metric">
             <div class="u-metric-label"><i class="bi bi-piggy-bank"></i> Stopa oszczędności</div>
@@ -160,7 +122,7 @@
                 {{ savings_rate|floatformat:1 }}%
             </div>
             <div class="u-meter" role="progressbar"
-                 aria-valuenow="{{ savings_rate|unlocalize }}" aria-valuemin="0" aria-valuemax="20"
+                 aria-valuenow="{% if savings_rate >= 20 %}20{% elif savings_rate <= 0 %}0{% else %}{{ savings_rate|unlocalize }}{% endif %}" aria-valuemin="0" aria-valuemax="20"
                  aria-label="Realizacja celu oszczędnościowego">
                 <div class="u-meter-fill" style="width: {% if savings_rate >= 20 %}100{% elif savings_rate <= 0 %}0{% else %}{% widthratio savings_rate 20 100 %}{% endif %}%"></div>
             </div>
@@ -197,7 +159,7 @@
                    zamiast w legendzie. {% endcomment %}
                 <div class="u-rank">
                     {% for row in category_rows %}
-                        <div class="u-rank-row">
+                        <a class="u-rank-row fd-rank" href="{% url 'finance:expense_list' %}?month={{ current_month_filter }}&amp;category={{ row.name|urlencode:'' }}">
                             <div class="u-rank-head">
                                 <span class="u-rank-name">{{ row.name }}</span>
                                 <span class="u-rank-value">{{ row.amount|floatformat:0|intcomma }} zł</span>
@@ -205,7 +167,7 @@
                             <div class="u-rank-track">
                                 <div class="u-rank-fill" style="width: {{ row.percent|unlocalize }}%; --bar-color: var(--cat-{{ row.slot }});"></div>
                             </div>
-                        </div>
+                        </a>
                     {% endfor %}
                 </div>
             {% else %}
@@ -222,7 +184,7 @@
             {% if income_sources %}
                 <div class="u-rank">
                     {% for row in income_rows %}
-                        <div class="u-rank-row">
+                        <a class="u-rank-row fd-rank" href="{% url 'finance:income_list' %}?month={{ current_month_filter }}&amp;source={{ row.name|urlencode:'' }}">
                             <div class="u-rank-head">
                                 <span class="u-rank-name">{{ row.name }}</span>
                                 <span class="u-rank-value">{{ row.amount|floatformat:0|intcomma }} zł</span>
@@ -230,7 +192,7 @@
                             <div class="u-rank-track">
                                 <div class="u-rank-fill" style="width: {{ row.percent|unlocalize }}%; --bar-color: var(--income);"></div>
                             </div>
-                        </div>
+                        </a>
                     {% endfor %}
                 </div>
             {% else %}
@@ -240,135 +202,50 @@
     </div>
 </div>
 
-<div class="row g-4 animate-fade-in-up" style="animation-delay: 0.3s;">
-    
-    <div class="col-lg-4">
-        <div class="card border-0 shadow-sm action-card h-100 overflow-hidden rounded-4">
-            <div class="card-header bg-transparent border-0 pt-4 px-4 pb-3 d-flex justify-content-between align-items-center">
-                <h2 class="u-section-title">Ostatnie wydatki</h2>
-                <a href="{% url 'finance:expense_list' %}" class="btn btn-sm btn-outline-secondary text-muted rounded-pill px-3">Więcej</a>
-            </div>
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle custom-table mb-0">
-                        <thead>
-                            <tr>
-                                <th class="ps-4 text-muted small border-0">Data</th>
-                                <th class="text-muted small border-0">Opis</th>
-                                <th class="pe-4 text-end text-muted small border-0">Kwota</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for expense in recent_expenses|slice:":5" %}
-                            <tr>
-                                <td class="ps-4 text-muted small border-bottom-0">{{ expense.date|date:"d.m" }}</td>
-                                <td class="border-bottom-0">
-                                    <div class="d-flex flex-column">
-                                        <span class="fw-medium small">{{ expense.title|truncatechars:20 }}</span>
-                                        <span class="badge bg-danger-subtle text-danger rounded-pill mt-1" style="width: fit-content; font-size: var(--fs-eyebrow);">{{ expense.category }}</span>
-                                    </div>
-                                </td>
-                                <td class="pe-4 text-end fw-bold text-danger small border-bottom-0">-{{ expense.cost|floatformat:2 }} zł</td>
-                            </tr>
-                            {% empty %}
-                            <tr><td colspan="3" class="text-center py-4 text-muted small border-bottom-0">Brak ostatnich wydatków</td></tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+<section class="u-card u-card-pad fd-activity" data-activity>
+    <div class="u-section-head">
+        <div>
+            <h2 class="u-section-title">Ostatnie operacje</h2>
+            <p class="u-page-sub mb-0">Do pięciu najnowszych z każdego rodzaju w tym miesiącu.</p>
         </div>
+        <a href="{% url 'finance:import_bank_transactions' %}" class="u-btn u-btn-ghost"><i class="bi bi-upload"></i>Import wyciągu</a>
     </div>
-
-    <div class="col-lg-4">
-        <div class="card border-0 shadow-sm action-card h-100 overflow-hidden rounded-4">
-            <div class="card-header bg-transparent border-0 pt-4 px-4 pb-3 d-flex justify-content-between align-items-center">
-                <h2 class="u-section-title">Ostatnie inwestycje</h2>
-                <a href="{% url 'finance:expense_list' %}?category=Inwestycje" class="btn btn-sm btn-outline-secondary text-muted rounded-pill px-3">Więcej</a>
-            </div>
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle custom-table mb-0">
-                        <thead>
-                            <tr>
-                                <th class="ps-4 text-muted small border-0">Data</th>
-                                <th class="text-muted small border-0">Opis</th>
-                                <th class="pe-4 text-end text-muted small border-0">Kwota</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for investment in recent_investments|slice:":5" %}
-                            <tr>
-                                <td class="ps-4 text-muted small border-bottom-0">{{ investment.date|date:"d.m" }}</td>
-                                <td class="border-bottom-0">
-                                    <div class="d-flex flex-column">
-                                        <span class="fw-medium small">{{ investment.title|truncatechars:20 }}</span>
-                                        <span class="badge bg-info-subtle text-info rounded-pill mt-1" style="width: fit-content; font-size: var(--fs-eyebrow);">{{ investment.category }}</span>
-                                    </div>
-                                </td>
-                                <td class="pe-4 text-end fw-bold text-info small border-bottom-0">-{{ investment.cost|floatformat:2 }} zł</td>
-                            </tr>
-                            {% empty %}
-                            <tr><td colspan="3" class="text-center py-4 text-muted small border-bottom-0">Brak ostatnich inwestycji</td></tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+    {% if activity %}
+        <div class="fd-kinds" role="group" aria-label="Rodzaj operacji" hidden>
+            <button type="button" data-kind="" aria-pressed="true">Wszystkie</button>
+            <button type="button" data-kind="expense" aria-pressed="false">Wydatki</button>
+            <button type="button" data-kind="income" aria-pressed="false">Przychody</button>
+            <button type="button" data-kind="invest" aria-pressed="false">Inwestycje</button>
         </div>
+        {% for item in activity %}
+            {% with entry=item.record %}
+            <a class="fd-item is-{{ item.kind }}" data-activity-kind="{{ item.kind }}"
+               href="{% if item.kind == 'income' %}{% url 'finance:income_list' %}?month={{ current_month_filter }}&amp;source={{ entry.source|urlencode:'' }}{% else %}{% url 'finance:expense_list' %}?month={{ current_month_filter }}&amp;category={{ entry.category|urlencode:'' }}&amp;date={{ entry.date|date:'d.m.Y' }}{% endif %}">
+                <span class="fd-icon"><i aria-hidden="true" class="bi bi-{% if item.kind == 'income' %}arrow-down-left{% elif item.kind == 'invest' %}piggy-bank{% else %}arrow-up-right{% endif %}"></i></span>
+                <span class="fd-label"><strong>{{ entry.title }}</strong>
+                    <small>{{ entry.date|date:"d.m" }} · {% if item.kind == 'income' %}{{ entry.source }}{% else %}{{ entry.category }}{% endif %}</small>
+                </span>
+                <strong class="fd-amount">{% if item.kind == 'income' %}+{{ entry.amount|floatformat:2 }}{% else %}−{{ entry.cost|floatformat:2 }}{% endif %} zł</strong>
+            </a>
+            {% endwith %}
+        {% endfor %}
+    {% endif %}
+    <p data-activity-empty class="u-page-sub" {% if activity %}hidden{% endif %}>Brak operacji w tym widoku.</p>
+    <div class="fd-links">
+        <a href="{% url 'finance:expense_list' %}?month={{ current_month_filter }}">Wszystkie wydatki <i class="bi bi-arrow-right"></i></a>
+        <a href="{% url 'finance:income_list' %}?month={{ current_month_filter }}">Wszystkie przychody <i class="bi bi-arrow-right"></i></a>
     </div>
-
-    <div class="col-lg-4">
-        <div class="card border-0 shadow-sm action-card h-100 overflow-hidden rounded-4">
-            <div class="card-header bg-transparent border-0 pt-4 px-4 pb-3 d-flex justify-content-between align-items-center">
-                <h2 class="u-section-title">Ostatnie wpływy</h2>
-                <a href="{% url 'finance:income_list' %}" class="btn btn-sm btn-outline-secondary text-muted rounded-pill px-3">Więcej</a>
-            </div>
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle custom-table mb-0">
-                        <thead>
-                            <tr>
-                                <th class="ps-4 text-muted small border-0">Data</th>
-                                <th class="text-muted small border-0">Źródło</th>
-                                <th class="pe-4 text-end text-muted small border-0">Kwota</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for income in recent_incomes|slice:":5" %}
-                            <tr>
-                                <td class="ps-4 text-muted small border-bottom-0">{{ income.date|date:"d.m" }}</td>
-                                <td class="border-bottom-0">
-                                    <div class="d-flex flex-column">
-                                        <span class="fw-medium small">{{ income.title|truncatechars:20 }}</span>
-                                        <span class="text-muted fst-italic" style="font-size: var(--fs-eyebrow);">{{ income.source }}</span>
-                                    </div>
-                                </td>
-                                <td class="pe-4 text-end fw-bold text-success small border-bottom-0">+{{ income.amount|floatformat:2 }} zł</td>
-                            </tr>
-                            {% empty %}
-                            <tr><td colspan="3" class="text-center py-4 text-muted small border-bottom-0">Brak ostatnich wpływów</td></tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-{{ categories|json_script:"expense-labels-data" }}
-{{ amounts|json_script:"expense-amounts-data" }}
-{{ income_sources|json_script:"income-labels-data" }}
+</section>
+<script src="{% static 'finance/js/dashboard.js' %}" defer></script>
 {{ days_in_month|json_script:"days-in-month-data" }}
 {{ daily_incomes_data|json_script:"daily-incomes-data" }}
 {{ daily_expenses_data|json_script:"daily-expenses-data" }}
 {{ daily_investments_data|json_script:"daily-investments-data" }}
 {{ chart_meta|json_script:"chart-meta-data" }}
-{% load static %}
-<script src="{% static 'vendor/chart/chart.umd.js' %}"></script>
-<script src="{% static 'js/charts.js' %}"></script>
+<script src="{% static 'vendor/chart/chart.umd.js' %}" defer></script>
+<script src="{% static 'js/charts.js' %}" defer></script>
 <script>
-    (function () {
+    document.addEventListener('DOMContentLoaded', function () {
         var canvas = document.getElementById('incomeExpenseChart');
         if (!canvas || typeof Chart === 'undefined') { return; }
 
@@ -411,6 +288,6 @@
                 rows: rows.length ? rows : [['Brak operacji', '–', '–', '–']]
             };
         });
-    })();
+    });
 </script>
 {% endblock %}

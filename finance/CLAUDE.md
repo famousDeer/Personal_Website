@@ -4,6 +4,8 @@ Modele (`models.py`): FinanceAccount (osobiste/wspólne, members), Monthly → D
 
 Widoki: `views.py` (~2400 l., czytaj grepem) – Dashboard, Expense*/Income* CRUD, ImportBankTransactionsView, Reports, Brokerage* (portfel, historia, refresh, import XTB), GemRefreshView, Travel*, API DailyRecordAPI / MonthlyRecordAPI (DRF). `views_import_rules.py` – strona reguł importu.
 
+Panel miesięczny (`DashboardView`, `static/finance/js/dashboard.js`): sumy kategorii i ostatnie operacje pochodzą z aktywnego konta i miesiąca. Wybór `cost_category` jest w URL (brak parametru = domyślne, pusty = żadna); JS przelicza zaznaczenie w groszach bez kolejnego żądania. Pusty miesiąc w panelu i na listach operacji nie tworzy rekordu Monthly.
+
 Logika poza widokami:
 - `account_utils.py` – aktywne konto (`get_active_finance_account`), przeliczanie Monthly, `TRANSFER_TO_SHARED_CATEGORY` (przelew na wspólne tworzy powiązany Income na koncie wspólnym). `signals.py` zakłada konto osobiste nowemu użytkownikowi.
 - `bank_import.py` – parser CSV Millennium/ING/mBank (mBank: cp1250, data z „DATA TRANSAKCJI”, „Twoje cele” → Oszczędności, domyślnie odznaczone), duplikaty, podpowiedzi kategorii. `import_rules.py` – reguły domownika. `text_utils.py` – `normalize_text`.

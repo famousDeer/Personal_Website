@@ -735,6 +735,45 @@ class FinanceCoreTests(TestCase):
         self.assertEqual(resp.context["selected_cost_categories"], ["Sport", "Paliwo"])
         self.assertEqual(float(resp.context["selected_category_total"]), 150.0)
 
+    def test_dashboard_live_totals_and_activity_use_selected_account_and_month(self):
+        day = date(2025, 12, 1)
+        month = Monthly.objects.create(user=self.user, account=self.personal_account, date=day)
+        data = dict(user=self.user, account=self.personal_account, month=month)
+        Daily.objects.create(**data, date=day, title='Bilet', category='Kino & teatr', cost='12.34')
+        Daily.objects.create(**data, date=day.replace(day=2), title='ETF', category='Inwestycje', cost='100.01')
+        Income.objects.create(**data, date=day.replace(day=3), title='Pensja', source='Etat', amount=500)
+        other = User.objects.create_user(username='other')
+        account = other.owned_finance_accounts.get(account_type='personal')
+        other_month = Monthly.objects.create(user=other, account=account, date=day)
+        Daily.objects.create(user=other, account=account, month=other_month, date=day,
+                             title='Prywatny zakup', category='Kino & teatr', cost=900)
+        page = self.client.get(reverse('finance:dashboard'), {
+            'month': '2025-12', 'cost_category': ['Kino & teatr', 'Inwestycje'],
+        })
+        self.assertEqual(page.context['selected_category_total'], Decimal('112.35'))
+        self.assertEqual([item['kind'] for item in page.context['activity']], ['income', 'invest', 'expense'])
+        self.assertContains(page, 'data-total="12.34"')
+        self.assertNotContains(page, 'Prywatny zakup')
+        self.assertContains(page, 'month=2026-01')
+        self.assertContains(page, 'month=2025-11')
+        self.assertContains(page, 'month=2025-12&amp;category=Kino%20%26%20teatr')
+        cleared = self.client.get(reverse('finance:dashboard'), {'month': '2025-12', 'cost_category': ''})
+        self.assertEqual(cleared.context['selected_cost_categories'], [])
+        self.assertEqual(cleared.context['selected_category_total'], 0)
+
+    def test_empty_month_links_do_not_show_other_months_or_create_a_record(self):
+        day = date(2025, 12, 1)
+        month = Monthly.objects.create(user=self.user, account=self.personal_account, date=day)
+        data = dict(user=self.user, account=self.personal_account, month=month, date=day)
+        Daily.objects.create(**data, title='Bilet', category='Kino', cost=10)
+        Income.objects.create(**data, title='Pensja', source='Etat', amount=500)
+        for view, key in [('expense_list', 'expenses'), ('income_list', 'incomes')]:
+            page = self.client.get(reverse('finance:' + view), {'month': '2026-01'})
+            self.assertEqual(len(page.context[key]), 0)
+            self.assertEqual(page.context['total_filtered'], 0)
+            self.assertEqual(page.context['months'][0].date, date(2026, 1, 1))
+        self.assertEqual(Monthly.objects.filter(account=self.personal_account).count(), 1)
+
     def test_dashboard_separates_investments_from_expenses(self):
         today = timezone.now().date()
         month = Monthly.objects.create(user=self.user, account=self.personal_account, date=today.replace(day=1), total_income=0, total_expense=300)
