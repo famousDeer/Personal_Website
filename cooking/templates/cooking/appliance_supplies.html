@@ -1,0 +1,80 @@
+{% extends 'cooking/index.html' %}
+{% load ui pantry_extras %}
+{% block title %}Kapsułki i urządzenia{% endblock %}
+{% block content_cooking %}
+{% page_head title="Kapsułki i urządzenia" eyebrow="Spiżarnia" icon="bi-droplet" %}
+    <a class="u-btn u-btn-ghost" href="{% url 'cooking:pantry' %}"><i class="bi bi-arrow-left"></i>Spiżarnia</a>
+    <a class="u-btn u-btn-ghost" href="{% url 'cooking:shopping-list' %}"><i class="bi bi-cart-check"></i>Zakupy</a>
+{% endpage_head %}
+{% if not connected %}
+    <p class="alert alert-warning">Brak konfiguracji Home Assistant. Automatyczne odliczanie wymaga połączenia z urządzeniami.</p>
+{% elif not push_ready %}
+    <p class="alert alert-warning">Powiadomienia na telefon nie są aktywne. Odliczanie i lista zakupów nadal działają.</p>
+{% endif %}
+<p class="u-page-sub mb-4">Po zakończeniu cyklu odejmujemy jedną kapsułkę. Gdy zapas spadnie do progu lub niżej, dopiszemy paczkę do listy „Zakupy” i powiadomimy domowników.</p>
+<div class="row g-3">
+{% for card in cards %}
+    {% with supply=card.supply form=card.form product=card.supply.product %}
+    <div class="col-12 col-lg-6">
+        <section class="u-card u-card-pad h-100" aria-labelledby="{{ card.key }}-title">
+            <div class="u-section-head">
+                <h2 class="u-section-title" id="{{ card.key }}-title"><i class="bi {% if card.key == 'washer' %}bi-water{% else %}bi-stars{% endif %} me-1"></i>{{ card.title }}</h2>
+                {% if not supply %}<span class="badge text-bg-secondary">Do ustawienia</span>
+                {% elif not supply.enabled %}<span class="badge text-bg-secondary">Wstrzymano</span>
+                {% elif product.unit != 'szt' or product.group_id %}<span class="badge text-bg-warning">Sprawdź produkt</span>
+                {% elif product.current_quantity <= product.minimum_quantity %}<span class="badge text-bg-warning">Niski zapas</span>
+                {% else %}<span class="badge text-bg-success">Aktywne</span>{% endif %}
+            </div>
+            {% if supply %}
+                <p class="mb-1">{{ product.label }}</p>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div><strong class="fs-2 u-num">{{ product.current_quantity|qty }}</strong> szt. <span class="text-muted">· próg {{ product.minimum_quantity|qty }} szt.</span></div>
+                    <form class="d-flex align-items-center gap-2" method="post" action="{% url 'cooking:pantry-movement' product.pk %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="next" value="{{ request.path }}">
+                        <label class="visually-hidden" for="{{ card.key }}-refill">Liczba kapsułek w kupionej paczce</label>
+                        <input class="form-control" style="width: 5.5rem" id="{{ card.key }}-refill" type="number" inputmode="numeric"
+                               name="quantity" min="1" max="9999" required value="{{ product.quantity_per_scan|floatformat:'0u' }}">
+                        <input type="hidden" name="operation_id_purchase" value="{{ card.operation_id }}">
+                        <button class="btn btn-outline-primary" name="movement_type" value="purchase">+ Dodaj paczkę</button>
+                    </form>
+                </div>
+                <p class="small text-muted">Inna paczka? Zmień liczbę sztuk przed dodaniem. Jeśli kupujesz z listy, popraw ilość tam i odhacz zakup — zapas uzupełni się sam.</p>
+                <details {% if form.is_bound %}open{% endif %}>
+                    <summary class="fw-semibold">Ustawienia i korekta zapasu</summary>
+            {% else %}
+                <p class="u-page-sub">{{ card.name }} · ustaw zapas w sztukach, nie w paczkach.</p>
+            {% endif %}
+            <form method="post" class="mt-3">
+                {% csrf_token %}
+                <input type="hidden" name="appliance" value="{{ card.key }}">
+                {% for error in form.non_field_errors %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endfor %}
+                {% if form.product %}
+                    <div class="mb-3">
+                        {{ form.product.label_tag }}{{ form.product }}{{ form.product.errors }}
+                        <small class="text-muted">Do wyboru są produkty w sztukach bez grupy marek.</small>
+                    </div>
+                {% endif %}
+                <div class="row g-2">
+                    {% for field in form %}
+                        {% if field.name != 'enabled' and field.name != 'product' %}
+                            <div class="col-12 col-sm-4">
+                                <label for="{{ field.id_for_label }}" class="form-label small">{{ field.label }}</label>
+                                {{ field }}{{ field.errors }}
+                            </div>
+                        {% endif %}
+                    {% endfor %}
+                </div>
+                <p class="small text-muted mt-2">Dla istniejącego produktu pozostaw pierwsze pole liczbowe puste, aby zachować bieżący stan.</p>
+                <div class="form-check form-switch mb-3">
+                    {{ form.enabled }}<label class="form-check-label" for="{{ form.enabled.id_for_label }}">{{ form.enabled.label }}</label>
+                </div>
+                <button class="btn btn-primary w-100" type="submit">Zapisz · {{ card.title }}</button>
+            </form>
+            {% if supply %}</details>{% endif %}
+        </section>
+    </div>
+    {% endwith %}
+{% endfor %}
+</div>
+{% endblock %}

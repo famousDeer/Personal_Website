@@ -27,7 +27,7 @@ Kontekst: card (słownik z PantryListView), product = card.product.
                 </small>
             {% endif %}
             <small class="pt-meta">
-                {% if product.tracks_packages %}<span data-product-package-stock>{{ product.current_package_count }}</span> opak.{% if product.unit != 'szt' and product.unit != 'opak' %} · <span data-product-stock>{{ product.current_quantity|qty }}</span> {{ product.display_unit }}{% endif %}
+                {% if product.tracks_packages %}<span data-product-package-stock>{{ product.current_package_count }}</span> opak.{% if product.unit != 'szt' and product.unit != 'opak' or product.unit == 'szt' and product.quantity_per_scan > 1 %} · <span data-product-stock>{{ product.current_quantity|qty }}</span> {{ product.display_unit }}{% endif %}
                 {% else %}<span data-product-stock>{{ product.current_quantity|qty }}</span> {{ product.display_unit }}{% endif %}
                 {% if card.price and card.price.last %} · {{ card.price.last.regular }} zł/{{ card.price.last.unit }}{% if card.price.trend == 'up' %} <span class="pt-up" title="drożej niż poprzednio">▲</span>{% elif card.price.trend == 'down' %} <span class="pt-down" title="taniej niż poprzednio">▼</span>{% endif %}{% endif %}
             </small>

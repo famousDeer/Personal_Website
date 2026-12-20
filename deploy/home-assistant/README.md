@@ -59,6 +59,26 @@ urządzenia domowników z aktywnymi kontami i włączonymi powiadomieniami aplik
    lub wcześniej obsłużony identyfikator. Status 503 oznacza, że żaden telefon
    nie przyjął powiadomienia albo wysyłka Web Push jest wyłączona.
 
+## Kapsułki w spiżarni
+
+W **Spiżarnia → Więcej → Kapsułki i urządzenia** ustaw osobno pralkę i zmywarkę.
+Podaj liczbę pozostałych sztuk, wielkość paczki i próg zakupu (domyślnie 10).
+Możesz też wskazać istniejący produkt w sztukach bez grupy marek.
+Pozostawienie pustego stanu przy edycji zachowuje bieżący zapas.
+
+Każdy zakończony cykl zużywa jedną sztukę. Gdy stan osiągnie próg lub jest
+niższy, powiadomienie o końcu cyklu zawiera stan kapsułek i otwiera zakupy.
+Jedna paczka trafia na aktywną listę „Zakupy” (w razie potrzeby powstaje nowa).
+Nie dublujemy nieodhaczonej pozycji z aktywnej listy. Kolejny alert pojawi się
+po uzupełnieniu powyżej progu i ponownym spadku. Przy innym rozmiarze paczki
+zmień ilość na liście **przed odhaczeniem** albo wpisz ją w panelu i użyj
+„Dodaj paczkę” — nie wykonuj obu czynności dla tego samego zakupu.
+
+Nie zmieniaj formatu `cycle_id`: to rosnący czas rozpoczęcia z dostarczonego
+blueprintu. Ponowienie po błędzie push nie zużywa kolejnej sztuki.
+Przed próbnym wywołaniem z HA wyłącz odliczanie w panelu urządzenia;
+nie używaj przyszłych dat jako identyfikatorów testowych.
+
 ## Strojenie cyklu
 
 Domyślne progi to 20 W startu i 3 W spoczynku. Rozpoczęcie wymaga dwóch

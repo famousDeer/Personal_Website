@@ -2,7 +2,7 @@
 from django.urls import path
 from . import shopping_app_views, views, views_categories as category_views, views_diary as diary_views, views_receipts as receipt_views
 
-from .views_appliances import ApplianceFinishedView
+from .views_appliances import ApplianceFinishedView, ApplianceSuppliesView
 
 app_name = 'cooking'
 
@@ -26,6 +26,7 @@ urlpatterns = [
     path('diary/<int:entry_id>/delete/', diary_views.DiaryDeleteView.as_view(), name='diary-delete'),
     path('pantry/', views.PantryListView.as_view(), name='pantry'),
     path('pantry/add/', views.AddPantryProductView.as_view(), name='add-pantry-product'),
+    path('pantry/capsules/', ApplianceSuppliesView.as_view(), name='appliance-supplies'),
     path('pantry/barcode/lookup/', views.PantryBarcodeLookupView.as_view(), name='pantry-barcode-lookup'),
     path('pantry/barcode/action/', views.PantryBarcodeActionView.as_view(), name='pantry-barcode-action'),
     path('pantry/barcode/link/', views.PantryBarcodeLinkView.as_view(), name='pantry-barcode-link'),

@@ -429,6 +429,25 @@ class ProductCatalogQuota(models.Model):
         return f'{self.source}: {self.request_count}'
 
 
+class ApplianceSupply(models.Model):
+    """Stan i wielkość paczki należą do produktu, nie do drugiego licznika."""
+
+    WASHER = 'washer'
+    DISHWASHER = 'dishwasher'
+    DEVICES = [(WASHER, 'Pralka'), (DISHWASHER, 'Zmywarka')]
+    appliance = models.CharField(max_length=16, choices=DEVICES, primary_key=True)
+    product = models.OneToOneField(PantryProduct, on_delete=models.CASCADE)
+    enabled = models.BooleanField(default=True)
+    # HA używa czasu rozpoczęcia cyklu (Unix). Ten sam cykl po błędzie push
+    # musi dostać tę samą informację, ale już nie zmieniać stanu produktów.
+    last_cycle_id = models.PositiveBigIntegerField(default=0)
+    last_alert = models.CharField(max_length=255, blank=True)
+    low_notified = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'appliance_supplies'
+
+
 class PantryMovement(models.Model):
     PURCHASE = 'purchase'
     CONSUME = 'consume'
