@@ -32,6 +32,7 @@ from django.contrib import messages
 from django.contrib.admin.utils import NestedObjects
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core import serializers
+from django.core.exceptions import PermissionDenied
 from django.core.serializers.base import DeserializationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import DatabaseError, router, transaction
@@ -90,9 +91,10 @@ def _bin(request):
     return entries
 
 
-def delete_with_undo(request, obj, message, *, after_restore=None, restored_message=None, anchor=None):
+def delete_with_undo(request, obj, message, *, after_restore=None, restored_message=None, anchor=None, can_restore=None):
     """Usuwa ``obj`` (z kaskadą) i dodaje komunikat z przyciskiem „Cofnij”.
 
+    ``can_restore`` wskazuje funkcję sprawdzającą uprawnienia użytkownika do przywrócenia obiektu.
     ``after_restore`` to ścieżka do funkcji ``f(objects)`` wołanej po
     przywróceniu, np. przeliczenie sum miesiąca. ``anchor`` to kotwica,
     pod którą strona przewinie się po cofnięciu.
@@ -118,6 +120,7 @@ def delete_with_undo(request, obj, message, *, after_restore=None, restored_mess
         'payload': payload,
         'updates': updates,
         'hook': after_restore,
+        'can_restore': can_restore,
         'restored': restored_message or 'Przywrócono.',
         'anchor': anchor,
     })
@@ -125,12 +128,14 @@ def delete_with_undo(request, obj, message, *, after_restore=None, restored_mess
     messages.success(request, message, extra_tags=f'undo {TOKEN_TAG_PREFIX}{token}')
 
 
-def restore(entry):
+def restore(entry, user=None):
     """Odtwarza rekordy z wpisu kosza. Zwraca listę przywróconych obiektów."""
     using = entry['using']
     restored = []
     with transaction.atomic(using=using):
         for deserialized in serializers.deserialize('json', entry['payload'], using=using):
+            if entry.get('can_restore') and not import_string(entry['can_restore'])(user, deserialized.object):
+                raise PermissionDenied
             # Zapis "raw": te same klucze i daty, bez sygnałów zmieniających dane.
             deserialized.save(using=using, save_m2m=False)
             restored.append(deserialized.object)
@@ -153,7 +158,7 @@ class UndoView(LoginRequiredMixin, View):
 
         request.session[SESSION_KEY] = [item for item in entries if item['token'] != token]
         try:
-            restore(entry)
+            restore(entry, request.user)
         except (DatabaseError, DeserializationError, LookupError) as exc:
             logger.warning('Cofnięcie usunięcia nie powiodło się: %s', exc)
             messages.error(

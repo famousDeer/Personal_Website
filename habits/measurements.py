@@ -3,8 +3,10 @@ from decimal import Decimal
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import PermissionDenied
 from django.core.validators import MinValueValidator
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views import View
@@ -13,6 +15,7 @@ from django.views.decorators.cache import never_cache
 from utils.undo import delete_with_undo
 
 from .models import BodyMeasurement
+from .sharing import can_edit, sport_owner
 
 METRICS = (
     'weight', 'chest', 'waist', 'hips', 'left_biceps', 'right_biceps',
@@ -70,25 +73,34 @@ def measurement_summary(entries, selected):
     return metrics, points
 
 
+def can_restore_measurement(user, measurement):
+    return measurement.user.is_active and can_edit(user, measurement.user)
+
+
 @method_decorator(never_cache, name='dispatch')
 class MeasurementsView(LoginRequiredMixin, View):
-    def get(self, request, pk=None):
-        return self.page(request, pk)
+    def get(self, request, pk=None, owner_id=None):
+        return self.page(request, pk, owner_id)
 
-    def post(self, request, pk=None):
-        return self.page(request, pk)
+    def post(self, request, pk=None, owner_id=None):
+        return self.page(request, pk, owner_id)
 
-    def page(self, request, pk):
-        rows = BodyMeasurement.objects.filter(user=request.user)
-        entry = get_object_or_404(rows, pk=pk) if pk else BodyMeasurement(user=request.user, day=timezone.localdate())
+    def page(self, request, pk, owner_id):
+        owner = sport_owner(request, owner_id)
+        editable = can_edit(request.user, owner)
+        if not editable and (pk or request.method == 'POST'):
+            raise PermissionDenied
+        index = reverse('sport:member-measurements', args=[owner.pk]) if owner_id else reverse('sport:measurements')
+        rows = BodyMeasurement.objects.filter(user=owner)
+        entry = get_object_or_404(rows, pk=pk) if pk else BodyMeasurement(user=owner, day=timezone.localdate())
         if request.method == 'POST' and pk and 'delete' in request.POST:
-            delete_with_undo(request, entry, 'Usunięto pomiar.')
-            return redirect('sport:measurements')
+            delete_with_undo(request, entry, 'Usunięto pomiar.', can_restore='habits.measurements.can_restore_measurement')
+            return redirect(index)
         form = MeasurementForm(request.POST if request.method == 'POST' else None, instance=entry)
         if form.is_valid():
             form.save()
             messages.success(request, 'Zapisano pomiar.')
-            return redirect('sport:measurements')
+            return redirect(index)
 
         entries = list(rows.order_by('day'))
         selected = request.GET.get('metric')
@@ -100,6 +112,7 @@ class MeasurementsView(LoginRequiredMixin, View):
             for row in reversed(entries)
         ]
         return render(request, 'sport/measurements.html', {
+            'member': owner if owner_id else None, 'editable': editable, 'index': index,
             'form': form, 'editing': pk, 'history': history, 'metrics': metrics,
             'selected': metrics[selected], 'points': points,
         })

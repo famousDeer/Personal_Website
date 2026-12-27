@@ -110,6 +110,7 @@ class ActivitySettings(models.Model):
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='activity_settings')
     weekly_goal = models.PositiveSmallIntegerField(default=3)
+    editors = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="editable_sport_profiles")
     garmin_synced_at = models.DateTimeField(null=True, blank=True)
     garmin_error = models.CharField(max_length=255, blank=True)
     health_synced_at = models.DateTimeField(null=True, blank=True)

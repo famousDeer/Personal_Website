@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{% load ui %}
+{% block title %}Domownicy · Sport{% endblock %}
+{% block content %}
+{% page_head title="Domownicy" eyebrow="Sport" icon="bi-people" sub="Każdy zalogowany użytkownik może przeglądać treningi, notatki, trasy GPS, dane zdrowotne i pomiary pozostałych osób." %}
+    <a class="btn btn-outline-secondary" href="{% url 'sport:index' %}">Moja aktywność</a>
+    <a class="btn btn-outline-secondary" href="{% url 'sport:measurements' %}">Moje pomiary</a>
+{% endpage_head %}
+<section class="u-card u-card-pad">
+    <h2 class="h5">Kto może edytować moje dane?</h2>
+    <p>Zgoda pozwala dodawać, zmieniać i usuwać Twoje treningi i pomiary oraz ustawiać cel tygodniowy. Tylko Ty zarządzasz zgodami i połączeniami z Garminem i Hevy.</p>
+    {% for member in members %}
+        <div class="border-top py-3 d-flex align-items-center flex-wrap gap-3">
+            <div class="me-auto">
+                <strong>{{ member }}</strong>
+                <div class="small">{% if member.pk in editable %}Możesz edytować ten profil{% else %}Masz tylko podgląd{% endif %}</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-outline-secondary" href="{% url 'sport:member' member.pk %}">Aktywność</a>
+                <a class="btn btn-outline-secondary" href="{% url 'sport:member-measurements' member.pk %}">Waga i sylwetka</a>
+            </div>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="member" value="{{ member.pk }}">
+                {% if member.pk in editors %}
+                    <button class="btn btn-outline-danger" name="action" value="revoke">Cofnij zgodę na edycję</button>
+                {% else %}
+                    <button class="btn btn-outline-primary" name="action" value="allow">Zezwól na edycję moich danych</button>
+                {% endif %}
+            </form>
+        </div>
+    {% empty %}
+        <p>Nie ma jeszcze innych aktywnych użytkowników.</p>
+    {% endfor %}
+</section>
+{% endblock %}

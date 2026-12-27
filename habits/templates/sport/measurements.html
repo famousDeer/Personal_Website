@@ -5,10 +5,15 @@
 <link rel="stylesheet" href="{% static 'sport/css/measurements.css' %}">
 {% endblock %}
 {% block content %}
-{% page_head title="Waga i sylwetka" eyebrow="Sport" icon="bi-person-standing" sub="Twoje pomiary są widoczne tylko dla Ciebie." %}
-    <a class="btn btn-outline-secondary" href="{% url 'sport:index' %}">Aktywność</a>
+{% page_head title="Waga i sylwetka" eyebrow="Sport" icon="bi-person-standing" sub="Pomiary są widoczne dla wszystkich zalogowanych domowników." %}
+    <a class="btn btn-outline-secondary" href="{% url 'sport:members' %}">Domownicy</a>
+    <a class="btn btn-outline-secondary" href="{% if member %}{% url 'sport:member' member.pk %}{% else %}{% url 'sport:index' %}{% endif %}">Aktywność</a>
 {% endpage_head %}
 
+{% if member %}
+<p class="alert alert-info"><strong>{{ member }}</strong> · {% if editable %}Możesz edytować pomiary{% else %}Tylko podgląd{% endif %} · <a href="{% url 'sport:measurements' %}">Moje pomiary</a></p>
+{% endif %}
+{% if editable %}
 <details class="u-card u-card-pad mb-3 measure-form" id="wpis" {% if editing or form.is_bound or not history %}open{% endif %}>
     <summary class="fw-semibold">{% if editing %}Edytuj pomiar{% else %}Dodaj pomiar{% endif %}</summary>
     <form method="post" class="mt-3">
@@ -24,9 +29,10 @@
             {% endfor %}
         </div>
         <button class="btn btn-primary mt-3">Zapisz pomiar</button>
-        {% if editing %}<a class="btn btn-outline-secondary mt-3" href="{% url 'sport:measurements' %}">Anuluj</a>{% endif %}
+        {% if editing %}<a class="btn btn-outline-secondary mt-3" href="{{ index }}">Anuluj</a>{% endif %}
     </form>
 </details>
+{% endif %}
 
 <div class="row g-3">
     <div class="col-lg-6">
@@ -72,7 +78,7 @@
                     <p>Po drugim pomiarze zobaczysz zmianę i wykres.</p>
                 {% endif %}
             {% else %}
-                <p>Brak wyników. Dodaj pierwszy pomiar, aby zacząć śledzić zmiany.</p>
+                <p>Brak wyników.{% if editable %} Dodaj pierwszy pomiar, aby zacząć śledzić zmiany.{% endif %}</p>
             {% endif %}
         </section>
     </div>
@@ -85,10 +91,13 @@
     <div class="border-top py-3">
         <div class="d-flex align-items-center gap-2 mb-2">
             <strong class="me-auto">{{ row.day|date:"d.m.Y" }}</strong>
-            <a class="btn btn-sm btn-outline-secondary" href="{% url 'sport:measurement-edit' row.pk %}#wpis">Edytuj</a>
-            <form method="post" action="{% url 'sport:measurement-edit' row.pk %}">
+            {% if editable %}
+            {% if member %}{% url 'sport:member-measurement-edit' member.pk row.pk as edit_url %}{% else %}{% url 'sport:measurement-edit' row.pk as edit_url %}{% endif %}
+            <a class="btn btn-sm btn-outline-secondary" href="{{ edit_url }}#wpis">Edytuj</a>
+            <form method="post" action="{{ edit_url }}">
                 {% csrf_token %}<button class="btn btn-sm btn-outline-danger" name="delete">Usuń</button>
             </form>
+            {% endif %}
         </div>
         <div class="d-flex flex-wrap gap-2 small">
             {% for metric, value in values %}

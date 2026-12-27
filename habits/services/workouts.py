@@ -48,7 +48,7 @@ def serialize_workout(workout):
     }
 
 
-def activity_snapshot(user):
+def activity_snapshot(user, *, shared=False):
     settings_row = ActivitySettings.for_user(user)
     workouts = (
         Workout.objects.filter(user=user, is_deleted=False)
@@ -62,8 +62,8 @@ def activity_snapshot(user):
         'health': [garmin_health.serialize(row) for row in health],
         'settings': {
             'weeklyGoal': settings_row.weekly_goal,
-            'garmin': garmin.status(user, settings_row),
-            'hevy': hevy.status(user, settings_row),
+            'garmin': {} if shared else garmin.status(user, settings_row),
+            'hevy': {} if shared else hevy.status(user, settings_row),
         },
     }
 

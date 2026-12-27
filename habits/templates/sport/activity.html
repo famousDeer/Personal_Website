@@ -25,20 +25,26 @@ Wszystko, co zależy od danych, rysuje static/sport/js/activity-app.js.
     <button type="button" class="btn btn-outline-secondary" data-act-refresh hidden>
         <i class="bi bi-arrow-repeat" aria-hidden="true"></i> <span>Pobierz teraz</span>
     </button>
-    <a class="btn btn-outline-secondary" href="{% url 'sport:measurements' %}">
+    <a class="btn btn-outline-secondary" href="{% url 'sport:members' %}"><i class="bi bi-people" aria-hidden="true"></i> Domownicy</a>
+    <a class="btn btn-outline-secondary" href="{% if member %}{% url 'sport:member-measurements' member.pk %}{% else %}{% url 'sport:measurements' %}{% endif %}">
         <i class="bi bi-person-standing" aria-hidden="true"></i> Waga i sylwetka
     </a>
     <button type="button" class="btn btn-outline-secondary" data-act-records-open title="Wszystkie rekordy">
         <i class="bi bi-trophy" aria-hidden="true"></i> <span class="d-none d-sm-inline">Rekordy</span>
     </button>
+    {% if not member %}
     <a class="btn btn-outline-secondary" href="{% url 'sport:connections' %}" title="Garmin i Hevy">
         <i class="bi bi-plug" aria-hidden="true"></i> <span class="d-none d-sm-inline">Połączenia</span>
     </a>
-    <button type="button" class="btn btn-primary" data-act-add>
+    {% endif %}
+    <button type="button" class="btn btn-primary" data-act-add {% if not editable %}hidden{% endif %}>
         <i class="bi bi-plus-lg" aria-hidden="true"></i> Dodaj trening
     </button>
 {% endpage_head %}
 
+{% if member %}
+<p class="alert alert-info"><strong>{{ member }}</strong> · <span data-member-access>{% if editable %}Możesz edytować{% else %}Tylko podgląd{% endif %}</span> · <a href="{% url 'sport:index' %}">Moja aktywność</a></p>
+{% endif %}
 <div data-act-banner></div>
 
 <div class="act-app" data-act-app>
@@ -48,7 +54,7 @@ Wszystko, co zależy od danych, rysuje static/sport/js/activity-app.js.
             <h2 class="u-section-title" id="act-week-title">Ten tydzień</h2>
             <label class="act-goal">
                 <span>Cel:</span>
-                <select class="form-select form-select-sm" data-act-goal aria-label="Cel tygodniowy - dni z treningiem">
+                <select class="form-select form-select-sm" data-act-goal {% if not editable %}disabled{% endif %} aria-label="Cel tygodniowy - dni z treningiem">
                     {% for n in "1234567" %}<option value="{{ n }}">{{ n }} {% if n == "1" %}dzień{% else %}dni{% endif %}</option>{% endfor %}
                 </select>
                 <span class="d-none d-sm-inline">w tygodniu</span>
@@ -153,9 +159,6 @@ Wszystko, co zależy od danych, rysuje static/sport/js/activity-app.js.
         </div>
         <div class="act-chart-title-row mt-3">
             <h3 class="act-chart-title">Rekordy</h3>
-    <a class="btn btn-outline-secondary" href="{% url 'sport:measurements' %}">
-        <i class="bi bi-person-standing" aria-hidden="true"></i> Waga i sylwetka
-    </a>
             <button type="button" class="btn btn-link btn-sm p-0" data-act-records-open>Wszystkie rekordy <i class="bi bi-chevron-right" aria-hidden="true"></i></button>
         </div>
         <div class="act-records" data-act-records></div>
@@ -283,7 +286,7 @@ Wszystko, co zależy od danych, rysuje static/sport/js/activity-app.js.
             </div>
             <div class="modal-body" data-act-detail-body></div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-outline-secondary me-auto" data-act-detail-edit>
+                <button type="button" class="btn btn-outline-secondary me-auto" data-act-detail-edit {% if not editable %}hidden{% endif %}>
                     <i class="bi bi-pencil" aria-hidden="true"></i> Edytuj
                 </button>
                 <button type="button" class="btn btn-primary" data-bs-dismiss="modal">Zamknij</button>
@@ -313,7 +316,7 @@ Wszystko, co zależy od danych, rysuje static/sport/js/activity-app.js.
 </div>
 
 {% csrf_token %}
-{{ app_config|json_script:"activity-config" }}
+{% if member %}{{ app_config|json_script:"member-config" }}{% else %}{{ app_config|json_script:"activity-config" }}{% endif %}
 {% endblock %}
 
 {% block extra_js %}

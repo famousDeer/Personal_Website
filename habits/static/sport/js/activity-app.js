@@ -11,7 +11,7 @@
     'use strict';
 
     var S = window.ActivityStats;
-    var configNode = document.getElementById('activity-config');
+    var configNode = document.getElementById('activity-config') || document.getElementById('member-config');
     var root = document.querySelector('[data-act-app]');
     if (!S || !configNode || !root) { return; }
     var config = JSON.parse(configNode.textContent);
@@ -175,7 +175,8 @@
     }
 
     /** Dopisuje zmianę do kolejki; starsze zmiany tego samego treningu są już nieaktualne. */
-    function enqueue(op) {
+    function enqueue(op, onSuccess) {
+        if (config.memberId) { return syncMember(op, onSuccess); }
         op.id = newUid();
         state.queue = state.queue.filter(function (queued) {
             if (op.type === 'goal') { return queued.type !== 'goal'; }
@@ -187,6 +188,7 @@
         persist();
         render();
         scheduleSync(300);
+        if (onSuccess) { onSuccess(); }
     }
 
     // --- Synchronizacja ------------------------------------------------------
@@ -238,7 +240,47 @@
         });
     }
 
+    // Cudzy profil działa tylko online. Nie czytamy ani nie zapisujemy kolejki właściciela telefonu.
+    function syncMember(op, onSuccess) {
+        if (state.syncing) {
+            if (op) { toast('Trwa synchronizacja. Spróbuj ponownie za chwilę.'); }
+            return;
+        }
+        state.syncing = true;
+        renderStatus();
+        var call = op ? postJson(config.syncUrl, { user_id: config.viewerId, ops: [op] })
+            : request(config.snapshotUrl);
+        return call.then(function (result) {
+            var data = result.data;
+            if (!result.ok || data.user_id !== config.viewerId) {
+                var message = data.message || 'Odśwież stronę, aby sprawdzić dostęp do profilu.';
+                state.errors = [message];
+                if (op) { formError(message); toast(message); }
+                return;
+            }
+            applyPayload(data);
+            state.errors = [];
+            $('[data-act-add]').hidden = !data.can_edit;
+            $('[data-act-detail-edit]').hidden = !data.can_edit;
+            $('[data-act-goal]').disabled = !data.can_edit;
+            $('[data-member-access]').textContent = data.can_edit ? 'Możesz edytować' : 'Tylko podgląd';
+            if (op && !data.results[0].ok) {
+                formError(data.results[0].message);
+                toast(data.results[0].message);
+            } else if (onSuccess) {
+                onSuccess();
+            }
+        }).catch(function () {
+            state.offline = true;
+            if (op) { formError('Nie potwierdzono zapisu. Sprawdź połączenie.'); }
+        }).finally(function () {
+            state.syncing = false;
+            render();
+        });
+    }
+
     function sync(retried) {
+        if (config.memberId) { return syncMember(); }
         if (state.syncing) {
             state.syncAgain = true;
             return Promise.resolve();
@@ -343,7 +385,7 @@
             text = 'Wczytuję…';
         }
         chip.className = 'u-chip u-chip-dot act-status ' + tone;
-        chip.title = state.offlineReady
+        chip.title = config.memberId ? 'Profil domownika wymaga połączenia z serwerem.' : state.offlineReady
             ? 'Strona jest zapisana w telefonie – otworzy się także bez połączenia z domem.'
             : 'Strona nie jest jeszcze zapisana do pracy bez połączenia.';
         chip.textContent = text;
@@ -362,7 +404,9 @@
             parts.push(alertHtml('warning', 'Sesja wygasła – <a href="' + esc(config.loginUrl) +
                 '">zaloguj się</a>, żeby wysłać treningi. Zmiany czekają w telefonie.'));
         }
-        if (!state.snapshot && state.offline) {
+        if (config.memberId && state.offline) {
+            parts.push(alertHtml('warning', 'Profil domownika wymaga połączenia. Sprawdź zapis po odzyskaniu sieci.'));
+        } else if (!state.snapshot && state.offline) {
             parts.push(alertHtml('info', 'Brak połączenia i brak zapisanych danych. Otwórz stronę raz w domu, ' +
                 'a potem zadziała też bez połączenia. Nowy trening możesz dodać już teraz.'));
         }
@@ -376,7 +420,7 @@
         state.errors.forEach(function (message, index) {
             parts.push(alertHtml('danger', esc(message), index));
         });
-        parts = parts.concat(offlineBanners());
+        if (!config.memberId) { parts = parts.concat(offlineBanners()); }
         banner.innerHTML = parts.join('');
     }
 
@@ -845,7 +889,8 @@
             ? list.length + ' z ' + all.length + ' ' + S.plural(all.length, 'treningu', 'treningów', 'treningów')
             : all.length + ' ' + S.plural(all.length, 'trening', 'treningi', 'treningów');
         if (!all.length) {
-            container.innerHTML = '<li class="act-empty">Jeszcze nic tu nie ma. Dodaj pierwszy trening albo ' +
+            container.innerHTML = config.memberId ? '<li class="act-empty">Brak treningów.</li>' :
+                '<li class="act-empty">Jeszcze nic tu nie ma. Dodaj pierwszy trening albo ' +
                 '<a href="' + esc(config.connectionsUrl) + '">połącz Garmina lub Hevy</a>.</li>';
             $('[data-act-more]').hidden = true;
             return;
@@ -1028,9 +1073,10 @@
 
     function deleteWorkout(workout) {
         var original = stripLocal(workout);
-        enqueue({ type: 'delete', uid: workout.uid });
-        toast('Usunięto trening z ' + S.dayLabel(workout.date) + '.', function () {
-            enqueue({ type: 'save', workout: original });
+        enqueue({ type: 'delete', uid: workout.uid }, function () {
+            toast('Usunięto trening z ' + S.dayLabel(workout.date) + '.', function () {
+                enqueue({ type: 'save', workout: original });
+            });
         });
     }
 
@@ -1076,10 +1122,11 @@
                 formError(error.message);
                 return;
             }
-            enqueue({ type: 'save', workout: workout });
-            var instance = modal();
-            if (instance) { instance.hide(); }
-            toast(editing ? 'Zapisano zmiany.' : 'Dodano trening. Tak trzymaj!');
+            enqueue({ type: 'save', workout: workout }, function () {
+                var instance = modal();
+                if (instance) { instance.hide(); }
+                toast(editing ? 'Zapisano zmiany.' : 'Dodano trening. Tak trzymaj!');
+            });
         });
         $('[data-act-delete]', form).addEventListener('click', function () {
             var workout = editing;
@@ -1186,6 +1233,7 @@
         });
 
         $('[data-act-refresh]').addEventListener('click', function () {
+            if (config.memberId) { return; }
             var button = $('[data-act-refresh]');
             button.disabled = true;
             button.querySelector('span').textContent = 'Pobieram…';
@@ -1242,6 +1290,10 @@
 
     state.filter = loadFilter();
     bindEvents();
+    if (config.memberId) {
+        sync();
+        return;
+    }
     registerServiceWorker();
     store.get(STORE_KEY).then(function (saved) {
         if (saved) {

@@ -26,6 +26,7 @@ from django.views import View
 
 from cooking.shopping_app_views import secure_base
 
+from .sharing import can_edit, sport_owner
 from .models import ActivitySettings, Workout, WorkoutRoute
 from .services import garmin, hevy
 from .services.workouts import activity_snapshot, apply_operations
@@ -94,14 +95,20 @@ def app_version():
 
 @method_decorator(login_required, name='dispatch')
 class ActivityView(View):
-    def get(self, request):
+    def get(self, request, owner_id=None):
+        owner = sport_owner(request, owner_id)
+        shared = owner_id is not None
         response = render(request, 'sport/activity.html', {
+            'member': owner if shared else None,
+            'editable': can_edit(request.user, owner),
             'app_config': {
+                'memberId': owner_id,
+                'viewerId': request.user.pk if shared else None,
                 'version': app_version(),
-                'snapshotUrl': reverse('sport:api-snapshot'),
-                'syncUrl': reverse('sport:api-sync'),
+                'snapshotUrl': reverse('sport:member-snapshot', args=[owner_id]) if shared else reverse('sport:api-snapshot'),
+                'syncUrl': reverse('sport:member-sync', args=[owner_id]) if shared else reverse('sport:api-sync'),
                 'refreshUrl': reverse('sport:api-refresh'),
-                'routeUrl': reverse('sport:api-route', args=['UID']),
+                'routeUrl': reverse('sport:member-route', args=[owner_id, 'UID']) if shared else reverse('sport:api-route', args=['UID']),
                 'connectionsUrl': reverse('sport:connections'),
                 'leafletJs': static('vendor/leaflet/leaflet.js'),
                 'leafletCss': static('vendor/leaflet/leaflet.css'),
@@ -111,7 +118,7 @@ class ActivityView(View):
                 'kinds': [{'value': value, 'label': label} for value, label in Workout.KIND_CHOICES],
             },
         })
-        response['Cache-Control'] = 'no-cache'
+        response['Cache-Control'] = 'no-store' if shared else 'no-cache'
         return response
 
 
@@ -207,14 +214,16 @@ class ActivityApiMixin:
             )
         return super().dispatch(request, *args, **kwargs)
 
-    def payload(self, request, **extra):
+    def payload(self, request, owner=None, **extra):
+        owner = owner or request.user
         data = {
             'ok': True,
             'user': request.user.get_username(),
             'user_id': request.user.pk,
             'csrf_token': get_token(request),
             'app_version': app_version(),
-            'snapshot': activity_snapshot(request.user),
+            'snapshot': activity_snapshot(owner, shared=owner != request.user),
+            'can_edit': can_edit(request.user, owner),
         }
         data.update(extra)
         response = JsonResponse(data)
@@ -223,25 +232,28 @@ class ActivityApiMixin:
 
 
 class SnapshotApiView(ActivityApiMixin, View):
-    def get(self, request):
-        return self.payload(request)
+    def get(self, request, owner_id=None):
+        return self.payload(request, sport_owner(request, owner_id))
 
 
 class SyncApiView(ActivityApiMixin, View):
-    def post(self, request):
+    def post(self, request, owner_id=None):
+        owner = sport_owner(request, owner_id)
+        if not can_edit(request.user, owner):
+            return JsonResponse({'ok': False, 'message': 'Brak zgody na edycję.'}, status=403)
         try:
             data = json.loads(request.body or b'{}')
             if not isinstance(data, dict):
                 raise ValueError
             if data.get('user_id') != request.user.pk:
                 return JsonResponse({'ok': False, 'message': 'Zmieniło się konto. Odśwież aplikację Sport.'}, status=409)
-            results = apply_operations(data.get('ops', []), request.user)
+            results = apply_operations(data.get('ops', []), owner)
         except (ValueError, UnicodeDecodeError):
             return JsonResponse(
                 {'ok': False, 'error': 'invalid', 'message': 'Nie udało się odczytać zmian z telefonu.'},
                 status=400,
             )
-        return self.payload(request, results=results)
+        return self.payload(request, owner, results=results)
 
 
 class RefreshApiView(ActivityApiMixin, View):
@@ -273,12 +285,13 @@ class RefreshApiView(ActivityApiMixin, View):
 class RouteApiView(ActivityApiMixin, View):
     """Trasa GPS treningu - poza snapshotem, bo bez internetu i tak nie ma mapy."""
 
-    def get(self, request, uid):
-        route = WorkoutRoute.objects.filter(workout__uid=uid, workout__user=request.user).first()
+    def get(self, request, uid, owner_id=None):
+        owner = sport_owner(request, owner_id)
+        route = WorkoutRoute.objects.filter(workout__uid=uid, workout__user=owner, workout__is_deleted=False).first()
         if route is None:
             raise Http404
         response = JsonResponse({'ok': True, 'points': route.points})
-        response['Cache-Control'] = 'private, max-age=86400'
+        response['Cache-Control'] = 'no-store' if owner_id else 'private, max-age=86400'
         return response
 
 
