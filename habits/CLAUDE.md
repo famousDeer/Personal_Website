@@ -6,6 +6,7 @@ Modele (`models.py`):
 - Workout – `kind` swim/run/gym/other (kolejność = kolory `--cat-1..4`), `uid` z telefonu, `source` manual/garmin/hevy, `garmin_id` i `hevy_id` (unikalne; sesja z obu źródeł = jeden wiersz z oboma, CSV ma `csv:<skrót>`), `details` (JSON do widoku: strefy tętna, TE, kadencja, przewyższenie, pływanie, `laps`, `hasRoute`), `garmin_raw` (surowe podsumowanie – `sync_garmin --reparse` przelicza `details` bez sieci), `extras_synced` (okrążenia i trasa pobrane), `is_deleted` (ślad dla treningów z Garmina/Hevy).
 - WorkoutSet – ćwiczenie, powtórzenia, kg, `duration_s`, `set_type` ('', warmup, failure, dropset; rozgrzewki nie liczą się do rekordów).
 - WorkoutRoute – uproszczona trasa GPS (≤400 punktów), poza snapshotem.
+- BodyMeasurement – „Waga i sylwetka” (`/sport/pomiary/`, online), jeden prywatny wpis dziennie na użytkownika. Waga w kg i dziewięć obwodów w cm są opcjonalne. `measurements.py` liczy zmiany osobno od pierwszej niepustej wartości.
 - DailyHealth – dzień: kroki, tętno spoczynkowe, stres, Body Battery, sen, HRV, gotowość, VO2max, status treningowy, prognozy biegu + `raw` (przycięte odpowiedzi).
 - ActivitySettings – cel tygodniowy (DNI z treningiem), stan Garmina, `health_synced_at`, klucz API Hevy i stan Hevy.
 

@@ -1,0 +1,42 @@
+.measure-form .errorlist { color: var(--expense); }
+.measure-chart { position: relative; height: 300px; }
+#wpis, #trend { scroll-margin-top: 6rem; }
+.body-map {
+    display: grid;
+    grid-template-columns: 1fr min(34%, 160px) 1fr;
+    grid-template-rows: repeat(6, 82px);
+    align-items: center;
+    font-variant-numeric: tabular-nums;
+}
+.body-map svg { grid-area: 1 / 2 / 7 / 3; width: 100%; height: 100%; }
+.measure-link {
+    display: grid;
+    text-align: center;
+    text-decoration: none;
+    color: var(--ink-2);
+    background: var(--surface-2);
+    border: 1px solid transparent;
+    border-radius: 12px;
+    padding: 4px 1px;
+    font-size: .82rem;
+    line-height: 1.3;
+}
+.measure-link strong { font-size: 1rem; color: var(--ink-1); }
+.measure-link small { color: var(--ink-3); }
+.measure-link:hover, .measure-link[aria-current] { border-color: var(--cat-1); color: var(--ink-1); }
+.body-map .weight { grid-area: 1 / 1; }
+.body-map .chest { grid-area: 1 / 3; align-self: end; }
+.body-map .right_biceps { grid-area: 2 / 1; }
+.body-map .left_biceps { grid-area: 2 / 3; }
+.body-map .waist { grid-area: 3 / 1; align-self: start; }
+.body-map .hips { grid-area: 3 / 3; align-self: end; }
+.body-map .right_thigh { grid-area: 4 / 1; }
+.body-map .left_thigh { grid-area: 4 / 3; }
+.body-map .right_calf { grid-area: 5 / 1; }
+.body-map .left_calf { grid-area: 5 / 3; }
+
+@media (max-width: 460px) {
+    .body-map { grid-template-rows: repeat(6, 72px); }
+    .measure-link { font-size: .75rem; }
+    .measure-link strong { font-size: .9rem; }
+}

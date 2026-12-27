@@ -166,3 +166,26 @@ class DailyHealth(models.Model):
 
     def __str__(self):
         return f'{self.user} {self.date}'
+
+
+class BodyMeasurement(models.Model):
+    """Jeden wpis dziennie. Obwody w cm, masa ciała w kg."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    day = models.DateField('Data pomiaru')
+    weight = models.DecimalField('Waga', max_digits=5, decimal_places=2, blank=True, null=True)
+    chest = models.DecimalField('Klatka piersiowa', max_digits=5, decimal_places=2, blank=True, null=True)
+    waist = models.DecimalField('Talia', max_digits=5, decimal_places=2, blank=True, null=True)
+    hips = models.DecimalField('Biodra', max_digits=5, decimal_places=2, blank=True, null=True)
+    left_biceps = models.DecimalField('Lewy biceps', max_digits=5, decimal_places=2, blank=True, null=True)
+    right_biceps = models.DecimalField('Prawy biceps', max_digits=5, decimal_places=2, blank=True, null=True)
+    left_thigh = models.DecimalField('Lewe udo', max_digits=5, decimal_places=2, blank=True, null=True)
+    right_thigh = models.DecimalField('Prawe udo', max_digits=5, decimal_places=2, blank=True, null=True)
+    left_calf = models.DecimalField('Lewa łydka', max_digits=5, decimal_places=2, blank=True, null=True)
+    right_calf = models.DecimalField('Prawa łydka', max_digits=5, decimal_places=2, blank=True, null=True)
+
+    class Meta:
+        db_table = 'habits_body_measurement'
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'day'], name='unique_body_measurement_day'),
+        ]

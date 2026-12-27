@@ -25,6 +25,9 @@ Wszystko, co zależy od danych, rysuje static/sport/js/activity-app.js.
     <button type="button" class="btn btn-outline-secondary" data-act-refresh hidden>
         <i class="bi bi-arrow-repeat" aria-hidden="true"></i> <span>Pobierz teraz</span>
     </button>
+    <a class="btn btn-outline-secondary" href="{% url 'sport:measurements' %}">
+        <i class="bi bi-person-standing" aria-hidden="true"></i> Waga i sylwetka
+    </a>
     <button type="button" class="btn btn-outline-secondary" data-act-records-open title="Wszystkie rekordy">
         <i class="bi bi-trophy" aria-hidden="true"></i> <span class="d-none d-sm-inline">Rekordy</span>
     </button>
@@ -150,6 +153,9 @@ Wszystko, co zależy od danych, rysuje static/sport/js/activity-app.js.
         </div>
         <div class="act-chart-title-row mt-3">
             <h3 class="act-chart-title">Rekordy</h3>
+    <a class="btn btn-outline-secondary" href="{% url 'sport:measurements' %}">
+        <i class="bi bi-person-standing" aria-hidden="true"></i> Waga i sylwetka
+    </a>
             <button type="button" class="btn btn-link btn-sm p-0" data-act-records-open>Wszystkie rekordy <i class="bi bi-chevron-right" aria-hidden="true"></i></button>
         </div>
         <div class="act-records" data-act-records></div>
