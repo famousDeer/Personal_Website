@@ -40,3 +40,14 @@
     .measure-link { font-size: .75rem; }
     .measure-link strong { font-size: .9rem; }
 }
+
+.body-map {
+    max-width: 720px;
+    margin-inline: auto;
+    column-gap: clamp(2px, 2vw, 28px);
+}
+.measure-link[aria-current] {
+    background: color-mix(in srgb, var(--cat-1) 10%, var(--surface-1));
+    box-shadow: inset 0 0 0 1px var(--cat-1);
+}
+.body-map [data-part].is-selected { stroke: var(--cat-2); stroke-width: 6; }

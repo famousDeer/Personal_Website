@@ -55,9 +55,9 @@ class MeasurementForm(forms.ModelForm):
         return data
 
 
-def measurement_summary(entries, selected):
+def measurement_summary(entries):
     metrics = {}
-    points = []
+    series = {}
     for name in METRICS:
         values = [(row.day, getattr(row, name)) for row in entries if getattr(row, name) is not None]
         metrics[name] = {
@@ -68,9 +68,8 @@ def measurement_summary(entries, selected):
             'start': values[0][0] if values else None,
             'change': values[-1][1] - values[0][1] if len(values) > 1 else None,
         }
-        if name == selected:
-            points = [{'day': day.isoformat(), 'value': float(value)} for day, value in values]
-    return metrics, points
+        series[name] = [{'day': day.isoformat(), 'value': float(value)} for day, value in values]
+    return metrics, series
 
 
 def can_restore_measurement(user, measurement):
@@ -106,7 +105,7 @@ class MeasurementsView(LoginRequiredMixin, View):
         selected = request.GET.get('metric')
         if selected not in METRICS:
             selected = 'weight'
-        metrics, points = measurement_summary(entries, selected)
+        metrics, series = measurement_summary(entries)
         history = [
             (row, [(metrics[name], getattr(row, name)) for name in METRICS if getattr(row, name) is not None])
             for row in reversed(entries)
@@ -114,5 +113,5 @@ class MeasurementsView(LoginRequiredMixin, View):
         return render(request, 'sport/measurements.html', {
             'member': owner if owner_id else None, 'editable': editable, 'index': index,
             'form': form, 'editing': pk, 'history': history, 'metrics': metrics,
-            'selected': metrics[selected], 'points': points,
+            'selected': metrics[selected], 'series': series,
         })

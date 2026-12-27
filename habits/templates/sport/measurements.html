@@ -34,55 +34,64 @@
 </details>
 {% endif %}
 
-<div class="row g-3">
-    <div class="col-lg-6">
-        <section class="u-card u-card-pad h-100">
-            <h2 class="h5">Ostatnie pomiary</h2>
-            <p class="small">Wybierz pomiar, by zobaczyć wykres. Zmiany liczymy od pierwszego wyniku dla danej części ciała.</p>
-            <div class="body-map">
-                <svg viewBox="0 0 140 420" aria-hidden="true">
-                    <defs>
-                        <path id="half" d="M70 45 H62 L60 55 Q55 59 39 63 Q26 66 25 84 L19 125 Q12 138 10 166 L4 185 Q0 206 9 204 L18 189 L18 172 Q31 147 32 127 L42 98 Q49 135 43 154 Q34 177 37 215 L43 272 Q37 299 44 328 L52 389 L42 403 Q38 411 47 411 H65 L63 389 L66 319 L64 273 L70 213"/>
-                    </defs>
-                    <g fill="var(--surface-3)" stroke="var(--ink-4)" stroke-width="1.4">
-                        <use href="#half"/><use href="#half" transform="translate(140 0) scale(-1 1)"/>
-                        <path d="M53 24 Q51 4 70 4 Q89 4 87 24 Q84 48 70 49 Q56 48 53 24Z"/>
-                    </g>
-                    <g fill="none" stroke="var(--cat-1)" stroke-width="3" stroke-linecap="round">
-                        <path d="M42 84 Q70 91 98 84 M22 105 L39 109 M101 109 L118 105 M46 137 Q70 142 94 137 M38 184 Q70 191 102 184"/>
-                        <path d="M39 238 L67 242 M73 242 L101 238 M42 315 L65 317 M75 317 L98 315"/>
-                    </g>
-                </svg>
-                {% for metric in metrics.values %}
-                <a class="measure-link {{ metric.name }}" href="?metric={{ metric.name }}#trend"
-                   {% if selected.name == metric.name %}aria-current="true"{% endif %}>
-                    <span>{{ metric.label }}</span>
-                    <strong>{% if metric.day %}{{ metric.latest|floatformat:"-2" }} {{ metric.unit }}{% else %}—{% endif %}</strong>
-                    {% if metric.day %}<small>{{ metric.day|date:"d.m.y" }}{% if metric.change != None %} · {% if metric.change > 0 %}+{% endif %}{{ metric.change|floatformat:"-2" }}{% endif %}</small>{% endif %}
-                </a>
-                {% endfor %}
-            </div>
-        </section>
+<section class="u-card u-card-pad mb-3">
+    <h2 class="h5">Ostatnie pomiary</h2>
+    <p class="small">Wybierz wagę lub obwód, aby zobaczyć historię na wykresie poniżej. Zmiana jest liczona od pierwszego pomiaru.</p>
+    <div class="body-map">
+        <svg viewBox="0 0 140 420" aria-hidden="true">
+            <defs>
+                <path id="half" d="M70 45 H62 L60 55 Q55 59 39 63 Q26 66 25 84 L19 125 Q12 138 10 166 L4 185 Q0 206 9 204 L18 189 L18 172 Q31 147 32 127 L42 98 Q49 135 43 154 Q34 177 37 215 L43 272 Q37 299 44 328 L52 389 L42 403 Q38 411 47 411 H65 L63 389 L66 319 L64 273 L70 213"/>
+            </defs>
+            <g fill="var(--surface-3)" stroke="var(--ink-4)" stroke-width="1.4">
+                <use href="#half"/><use href="#half" transform="translate(140 0) scale(-1 1)"/>
+                <path d="M53 24 Q51 4 70 4 Q89 4 87 24 Q84 48 70 49 Q56 48 53 24Z"/>
+            </g>
+            <g fill="none" stroke="var(--cat-1)" stroke-width="3" stroke-linecap="round">
+                <path data-part="chest" d="M42 84 Q70 91 98 84"/>
+                <path data-part="right_biceps" d="M22 105 L39 109"/>
+                <path data-part="left_biceps" d="M101 109 L118 105"/>
+                <path data-part="waist" d="M46 137 Q70 142 94 137"/>
+                <path data-part="hips" d="M38 184 Q70 191 102 184"/>
+                <path data-part="right_thigh" d="M39 238 L67 242"/>
+                <path data-part="left_thigh" d="M73 242 L101 238"/>
+                <path data-part="right_calf" d="M42 315 L65 317"/>
+                <path data-part="left_calf" d="M75 317 L98 315"/>
+            </g>
+        </svg>
+        {% for metric in metrics.values %}
+        <a class="measure-link {{ metric.name }}" data-metric="{{ metric.name }}" aria-controls="trend" href="?metric={{ metric.name }}#trend"
+           {% if selected.name == metric.name %}aria-current="true"{% endif %}>
+            <span>{{ metric.label }}</span>
+            <strong>{% if metric.day %}{{ metric.latest|floatformat:"-2" }} {{ metric.unit }}{% else %}—{% endif %}</strong>
+            {% if metric.day %}<small>{{ metric.day|date:"d.m.y" }}{% if metric.change != None %} · {% if metric.change > 0 %}+{% endif %}{{ metric.change|floatformat:"-2" }}{% endif %}</small>{% endif %}
+        </a>
+        {% endfor %}
     </div>
-    <div class="col-lg-6">
-        <section class="u-card u-card-pad h-100" id="trend">
-            <h2 class="h5">{{ selected.label }}</h2>
-            {% if points %}
-                <div class="fs-2 fw-bold">{{ selected.latest|floatformat:"-2" }} {{ selected.unit }}</div>
-                <p>Pomiar z {{ selected.day|date:"d.m.Y" }}</p>
-                {% if selected.change != None %}
-                    <p><strong>{% if selected.change > 0 %}+{% endif %}{{ selected.change|floatformat:"-2" }} {{ selected.unit }}</strong> od {{ selected.start|date:"d.m.Y" }}</p>
-                    <div class="measure-chart"><canvas data-measure-chart data-unit="{{ selected.unit }}" role="img" aria-label="{{ selected.label }} w czasie. Dane w historii pomiarów."></canvas></div>
-                    {{ points|json_script:"measure-points" }}
-                {% else %}
-                    <p>Po drugim pomiarze zobaczysz zmianę i wykres.</p>
+</section>
+
+<section class="u-card u-card-pad" id="trend">
+    <div aria-live="polite" aria-atomic="true">
+        {% for metric in metrics.values %}
+        <div data-summary="{{ metric.name }}" data-unit="{{ metric.unit }}" {% if metric.name != selected.name %}hidden{% endif %}>
+            <h2 class="h5">Historia · {{ metric.label }}</h2>
+            {% if metric.day %}
+            <div class="d-flex flex-wrap gap-3 align-items-baseline mb-2">
+                <strong class="fs-3">{{ metric.latest|floatformat:"-2" }} {{ metric.unit }}</strong>
+                <span class="small">{{ metric.day|date:"d.m.Y" }}</span>
+                {% if metric.change != None %}
+                <span class="ms-sm-auto"><strong>{% if metric.change > 0 %}+{% endif %}{{ metric.change|floatformat:"-2" }} {{ metric.unit }}</strong> od {{ metric.start|date:"d.m.Y" }}</span>
                 {% endif %}
+            </div>
+            {% if metric.change == None %}<p>Po drugim pomiarze zobaczysz zmianę i wykres.</p>{% endif %}
             {% else %}
-                <p>Brak wyników.{% if editable %} Dodaj pierwszy pomiar, aby zacząć śledzić zmiany.{% endif %}</p>
+            <p>Brak wyników.{% if editable %} Dodaj pierwszy pomiar, aby zacząć śledzić zmiany.{% endif %}</p>
             {% endif %}
-        </section>
+        </div>
+        {% endfor %}
     </div>
-</div>
+    <div class="measure-chart" hidden><canvas data-measure-chart role="img"></canvas></div>
+    {{ series|json_script:"measure-points" }}
+</section>
 
 {% if history %}
 <section class="u-card u-card-pad mt-3">
@@ -110,9 +119,7 @@
 {% endif %}
 {% endblock %}
 {% block extra_js %}
-{% if points|length > 1 %}
 <script src="{% static 'vendor/chart/chart.umd.js' %}" defer></script>
 <script src="{% static 'js/charts.js' %}" defer></script>
 <script src="{% static 'sport/js/measurements.js' %}" defer></script>
-{% endif %}
 {% endblock %}

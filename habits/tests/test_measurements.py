@@ -23,7 +23,7 @@ class MeasurementTests(TestCase):
         edit = reverse('sport:measurement-edit', args=[row.pk])
         response = self.client.get(self.url)
         self.assertEqual(response.context['history'], [])
-        self.assertEqual(response.context['points'], [])
+        self.assertFalse(any(response.context['series'].values()))
         self.assertIn('no-store', response['Cache-Control'])
         self.assertEqual(self.client.get(edit).status_code, 404)
         for data in ({'day': self.today, 'weight': 80}, {'delete': ''}):
@@ -45,9 +45,15 @@ class MeasurementTests(TestCase):
             self.assertRedirects(self.client.post(self.url, data), self.url)
         response = self.client.get(self.url, {'metric': 'waist'})
         self.assertContains(response, 'data-measure-chart')
-        self.assertEqual(response.context['points'], [
+        self.assertEqual(response.context['series']['waist'], [
             {'day': start.isoformat(), 'value': 88}, {'day': middle.isoformat(), 'value': 86.5},
         ])
+        self.assertEqual(response.context['series']['weight'], [
+            {'day': start.isoformat(), 'value': 78.5}, {'day': self.today.isoformat(), 'value': 76.25},
+        ])
+        self.assertEqual(response.context['series']['right_calf'], [])
+        self.assertContains(response, 'data-metric="waist"')
+        self.assertContains(response, 'sport/js/measurements.js')
         metrics = response.context['metrics']
         self.assertEqual(metrics['weight']['change'], Decimal('-2.25'))
         self.assertEqual(metrics['waist']['change'], Decimal('-1.5'))
