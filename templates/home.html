@@ -78,6 +78,11 @@
         <p data-home-timer>{% if summary.timelog.running %}Teraz: {{ summary.timelog.running }}{% else %}Stoper zatrzymany{% endif %}</p>
         {% if summary.timelog.waste %}<p>Strata dziś: {{ summary.timelog.waste }}</p>{% endif %}
     </article>
+    <article class="home-summary u-card">
+        <h3><a href="{% url 'wishlist:index' %}"><i class="bi bi-gift" aria-hidden="true"></i>Tablica życzeń</a></h3>
+        <p>Listy domowników i pomysły na prezenty.</p>
+        <a class="home-reminder" href="{% url 'wishlist:person' user.pk %}">Moja lista</a>
+    </article>
 </div>
 {% else %}
 <section class="home-login-shell">

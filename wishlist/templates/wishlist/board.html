@@ -1,0 +1,87 @@
+{% extends 'base.html' %}
+{% load static ui %}
+
+{% block title %}Tablica życzeń{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'wishlist/css/board.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="wish-board">
+    {% page_head title="Tablica życzeń" %}
+        <a class="btn btn-primary" href="{% url 'wishlist:add' %}?next={{ request.get_full_path|urlencode }}">
+            <i class="bi bi-plus-lg" aria-hidden="true"></i> Dodaj życzenie
+        </a>
+    {% endpage_head %}
+
+    <div class="wish-layout">
+        <aside>
+            <nav class="wish-lists u-card" aria-label="Listy życzeń">
+                <a href="{% url 'wishlist:index' %}"{% if not owner and not reserved %} aria-current="page"{% endif %}>
+                    <i class="bi bi-grid" aria-hidden="true"></i>Wszyscy
+                </a>
+                <a href="{% url 'wishlist:person' user.pk %}"{% if owner == user %} aria-current="page"{% endif %}>
+                    <i class="bi bi-heart" aria-hidden="true"></i>Moja lista
+                </a>
+                <a href="{% url 'wishlist:reservations' %}"{% if reserved %} aria-current="page"{% endif %}>
+                    <i class="bi bi-gift" aria-hidden="true"></i>Moje rezerwacje
+                </a>
+                {% for person in people %}
+                {% if forloop.first %}<h2 class="u-eyebrow">Domownicy</h2>{% endif %}
+                <a href="{% url 'wishlist:person' person.pk %}"{% if owner == person %} aria-current="page"{% endif %}>
+                    <span class="wish-avatar" aria-hidden="true">{{ person.username|first|upper }}</span>
+                    {{ person.username }}
+                    <span class="wish-count">{{ person.open_count }}<span class="visually-hidden"> do spełnienia</span></span>
+                </a>
+                {% endfor %}
+            </nav>
+            <p class="wish-hint"><i class="bi bi-eye-slash me-1" aria-hidden="true"></i>
+                Autor życzenia nie widzi rezerwacji. Pozostali widzą tylko, że prezent jest już zajęty.
+            </p>
+        </aside>
+
+        <section class="wish-feed" aria-label="Życzenia">
+            <header class="wish-filters">
+                <h2 class="u-section-title">
+                    {% if reserved %}Moje rezerwacje{% elif owner == user %}Moja lista{% elif owner %}{{ owner.username }}{% else %}Wszyscy{% endif %}
+                </h2>
+                {% if not reserved %}
+                <nav aria-label="Stan życzeń">
+                    <a href="{{ request.path }}"{% if not fulfilled %} aria-current="page"{% endif %}>Do spełnienia</a>
+                    <a href="?widok=spelnione"{% if fulfilled %} aria-current="page"{% endif %}>Spełnione</a>
+                </nav>
+                {% endif %}
+            </header>
+            {% for wish in page %}
+                {% include 'wishlist/partials/wish.html' %}
+            {% empty %}
+                <div class="u-card wish-empty">
+                    <i class="bi bi-gift" aria-hidden="true"></i>
+                    {% if reserved %}
+                        <h3>Nie masz jeszcze rezerwacji</h3>
+                        <p>Wybierz życzenie innej osoby i kliknij „Rezerwuję”.</p>
+                        <a href="{% url 'wishlist:index' %}">Przeglądaj tablicę</a>
+                    {% elif fulfilled %}
+                        <h3>Nie ma jeszcze spełnionych życzeń</h3>
+                        <a href="{{ request.path }}">Wróć do aktualnych życzeń</a>
+                    {% elif owner and owner != user %}
+                        <h3>Ta lista jest jeszcze pusta</h3>
+                        <a href="{% url 'wishlist:index' %}">Zobacz życzenia wszystkich</a>
+                    {% else %}
+                        <h3>O czym marzysz?</h3>
+                        <p>Może wspólny weekend, książka albo lekcja tańca?</p>
+                        <a href="{% url 'wishlist:add' %}?next={{ request.get_full_path|urlencode }}">Dodaj pierwsze życzenie</a>
+                    {% endif %}
+                </div>
+            {% endfor %}
+            {% if page.has_other_pages %}
+            <nav class="d-flex align-items-center justify-content-between" aria-label="Strony życzeń">
+                {% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">Poprzednia</a>{% endif %}
+                <span>{{ page.number }} z {{ page.paginator.num_pages }}</span>
+                {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">Następna</a>{% endif %}
+            </nav>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

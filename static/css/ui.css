@@ -140,6 +140,11 @@ h1, h2, h3, h4, h5, h6 {
     color: var(--ink-1);
 }
 
+@media (min-width: 992px) and (max-width: 1149.98px) {
+    .app-nav-link { padding-inline: 0.45rem; }
+    .app-nav-inner { gap: var(--sp-2); }
+}
+
 .app-nav-link.is-active {
     background: var(--brand-100);
     color: var(--brand-800);
@@ -846,9 +851,10 @@ h1, h2, h3, h4, h5, h6 {
     html:has(.app-tabbar) { scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--sp-3)); }
 }
 
-@media (max-width: 359.98px) {
-    .app-tabbar-inner { gap: 0; }
+@media (max-width: 419.98px) {
+    .app-tabbar-inner { gap: 0; grid-auto-columns: auto; }
     .app-tab { padding-inline: 0; font-size: 0.625rem; }
+    .app-tab i { width: 100%; }
 }
 
 /* =========================================================================

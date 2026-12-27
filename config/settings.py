@@ -109,6 +109,7 @@ INSTALLED_APPS = [
     'habits',
     'timelog',
     'chores',
+    'wishlist',
     'rest_framework',
     'accounts',
     'cooking',

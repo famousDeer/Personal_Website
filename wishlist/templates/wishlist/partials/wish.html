@@ -1,0 +1,57 @@
+<article class="wish-post u-card u-card-pad" id="zyczenie-{{ wish.pk }}">
+    <header>
+        <a class="wish-author" href="{% url 'wishlist:person' wish.owner_id %}">
+            <span class="wish-avatar" aria-hidden="true">{{ wish.owner.username|first|upper }}</span>
+            {{ wish.owner.username }}
+        </a>
+        <time datetime="{{ wish.created_at|date:'c' }}">{{ wish.created_at|date:"j E Y, H:i" }}</time>
+        {% if wish.favorite and not fulfilled %}
+            <span class="u-chip wish-star"><i class="bi bi-star-fill" aria-hidden="true"></i> Bardzo mi zależy</span>
+        {% endif %}
+    </header>
+    <div class="wish-title">
+        <h3>{{ wish.title }}</h3>
+        {% if wish.price != None %}<strong>{{ wish.price|floatformat:"2" }}&nbsp;zł</strong>{% endif %}
+    </div>
+    {% if wish.notes %}<p>{{ wish.notes|linebreaksbr }}</p>{% endif %}
+    {% if wish.url %}
+        <a class="wish-url" href="{{ wish.url }}" target="_blank" rel="noopener noreferrer">
+            Zobacz link <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+        </a>
+    {% endif %}
+    {% if fulfilled %}<span class="u-chip is-income">Spełnione {{ wish.fulfilled_at|date:"j E Y" }}</span>{% endif %}
+    {% if wish.owner_id == user.pk %}
+        <footer>
+            <form method="post" action="{% url 'wishlist:status' wish.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                {% if fulfilled %}
+                    <button class="btn btn-sm btn-outline-secondary" name="stan" value="otwarte">Przywróć na listę</button>
+                {% else %}
+                    <button class="btn btn-sm btn-outline-success" name="stan" value="spelnione">
+                        <i class="bi bi-check2" aria-hidden="true"></i> Oznacz jako spełnione
+                    </button>
+                {% endif %}
+            </form>
+            <a class="btn btn-sm btn-outline-secondary" href="{% url 'wishlist:edit' wish.pk %}?next={{ request.get_full_path|urlencode }}">Edytuj</a>
+        </footer>
+    {% elif not fulfilled %}
+        <footer>
+            {% if wish.reservation and wish.reservation.giver_id != user.pk %}
+                <span class="text-muted small"><i class="bi bi-gift me-1" aria-hidden="true"></i>Prezent zarezerwowany</span>
+            {% else %}
+                <form method="post" action="{% url 'wishlist:reserve' wish.pk %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    {% if wish.reservation %}
+                        <button class="btn btn-sm btn-outline-secondary" name="akcja" value="zwolnij">Anuluj rezerwację</button>
+                    {% else %}
+                        <button class="btn btn-sm btn-outline-success" name="akcja" value="rezerwuj">
+                            <i class="bi bi-gift me-1" aria-hidden="true"></i>Rezerwuję
+                        </button>
+                    {% endif %}
+                </form>
+            {% endif %}
+        </footer>
+    {% endif %}
+</article>

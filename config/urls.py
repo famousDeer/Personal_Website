@@ -40,6 +40,7 @@ urlpatterns = [
     path('cars/', include('cars.urls')),
     path('czas/', include('timelog.urls')),
     path('zadania/', include('chores.urls')),
+    path('zyczenia/', include('wishlist.urls')),
 ]
 
 # Publiczne media (zdjęcia przepisów, obrazki z katalogu produktów) muszą być

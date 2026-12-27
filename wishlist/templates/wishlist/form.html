@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% load ui %}
+
+{% block title %}{% if form.instance.pk %}Edytuj życzenie{% else %}Dodaj życzenie{% endif %}{% endblock %}
+{% block content %}
+<div class="col-lg-7 col-xl-6 mx-auto">
+    {% if form.instance.pk %}
+        {% page_head title="Edytuj życzenie" back=back %}{% endpage_head %}
+    {% else %}
+        {% page_head title="Dodaj życzenie" back=back sub="Życzenie zobaczą wszyscy zalogowani domownicy. Wystarczy podać nazwę." %}{% endpage_head %}
+    {% endif %}
+    <div class="u-card u-card-pad">
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ back }}">
+            {{ form.non_field_errors }}
+            {% for field in form %}
+                <div class="mb-3{% if field.field.widget.input_type == 'checkbox' %} form-check{% endif %}">
+                    {% if field.field.widget.input_type == 'checkbox' %}
+                        {{ field }} {{ field.label_tag }}
+                    {% else %}
+                        {{ field.label_tag }} {{ field }}
+                    {% endif %}
+                    {{ field.errors }}
+                </div>
+            {% endfor %}
+            <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-primary" type="submit">{% if form.instance.pk %}Zapisz zmiany{% else %}Dodaj życzenie{% endif %}</button>
+                <a class="btn btn-outline-secondary" href="{{ back }}">Anuluj</a>
+            </div>
+        </form>
+        {% if form.instance.pk %}
+            <form class="mt-4" method="post" action="{% url 'wishlist:delete' form.instance.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ back }}">
+                <button class="btn btn-sm btn-outline-danger" type="submit">Usuń życzenie</button>
+            </form>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
