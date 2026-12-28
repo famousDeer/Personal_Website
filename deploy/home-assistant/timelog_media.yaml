@@ -1,0 +1,29 @@
+# Oba kontenery na tym samym Pi, HA używa sieci hosta.
+rest_command:
+  timelog_media_sample:
+    url: http://127.0.0.1:8000/czas/api/media/
+    method: POST
+    headers:
+      X-Media-Key: !include ../timelog_media_key.txt
+    content_type: application/json
+    timeout: 8
+    payload: >-
+      {{ {
+        'game': states('binary_sensor.xbox_in_game'),
+        'xbox': states('media_player.xbox'),
+        'xbox_app': states('sensor.xbox_now_playing'),
+        'tv': states('media_player.salon_tcl'),
+        'app': state_attr('media_player.salon_tcl', 'app_id') or state_attr('media_player.salon_tcl', 'app_name') or '',
+        'cast': states('media_player.tcl'),
+        'cast_app': state_attr('media_player.tcl', 'app_name') or '',
+        'home': states('person.owner')
+      } | to_json }}
+automation:
+  - id: website_finance_timelog_media
+    alias: Czas – Xbox i telewizor
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        seconds: "/30"
+    actions:
+      - action: rest_command.timelog_media_sample

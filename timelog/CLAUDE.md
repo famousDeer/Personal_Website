@@ -22,3 +22,5 @@ Zamknięty dymek używa `GET /czas/stan/?compact=1` (bez odczytu i tworzenia kat
 
 Na stronie kategorii edytor (wraz z wyborem ikon i przyciskami kolejności) renderuje się tylko dla kategorii wskazanej w `?edycja=<id>`.
 Testy: `python manage.py test timelog --settings=config.test_settings`.
+
+Home Assistant (`media.py`, POST `/czas/api/media/`): osobny podpis użytkownika w X-Media-Key, pakiet `deploy/home-assistant/timelog_media.yaml`. Dwie zgodne próbki co 30 s tworzą zamknięty wpis (source=timer, external_id ha:…), kolejne przedłużają go do ostatniego potwierdzenia. Przerwa ponad 75 s rozdziela sesje. Aktywny stoper i istniejące wpisy mają pierwszeństwo. Testy w `test_media.py`.

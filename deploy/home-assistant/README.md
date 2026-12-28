@@ -104,3 +104,20 @@ wysyłce HA próbuje ponownie w kolejnych minutach, gdy urządzenie pozostaje
 w spoczynku. Strona rozpoznaje ponowione zgłoszenie tego samego cyklu osobno dla
 pralki i zmywarki. Automatyzacja wyłącznie odczytuje czujniki mocy i zgłasza
 zakończenie cyklu.
+
+## Czas gry i oglądania
+
+Pakiet `timelog_media.yaml` działa na Pi z siecią hosta HA i Django pod
+`127.0.0.1:8000`. Wymaga tego adresu w ALLOWED_HOSTS oraz wspólnego cache
+workerów Django. Skopiuj pakiet do `/config/packages/` i dopasuj identyfikatory
+profilu Xbox, konsoli, Android TV, Cast i osoby. Obok configuration.yaml zapisz
+w `timelog_media_key.txt` (prawa 600) sam wynik `SIGNER.sign(user.pk)` dla
+docelowego użytkownika z `timelog.media` w produkcyjnym Django. Nie używaj
+klucza Skrótów. Po sprawdzeniu konfiguracji uruchom ponownie HA.
+
+Co 30 sekund HA wysyła stan profilu i odtwarzaczy. Gra ma pierwszeństwo.
+Telewizja wymaga obecności w domu i włączonego TV. Cast rozpoznaje odtwarzanie,
+a przy braku aktywnej sesji Cast rozpoznana aplikacja natywna pozwala jedynie
+oszacować czas (w tym przeglądanie katalogu). Pauza, brak danych i ręczny
+stoper przerywają naliczanie. Wpisy są widoczne na osi dnia po odświeżeniu.
+Wyłącz automatyzację „Czas – Xbox i telewizor”, aby wstrzymać wysyłanie.

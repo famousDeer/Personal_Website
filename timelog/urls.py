@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import media, views
 
 app_name = 'timelog'
 
@@ -20,5 +20,6 @@ urlpatterns = [
     # Skróty iOS: klucz w nagłówku Authorization: Bearer <klucz>.
     path('api/start/', views.ApiStartView.as_view(), name='api-start'),
     path('api/stop/', views.ApiStopView.as_view(), name='api-stop'),
+    path('api/media/', media.media_sample, name='api-media'),
     path('api/status/', views.ApiStatusView.as_view(), name='api-status'),
 ]
