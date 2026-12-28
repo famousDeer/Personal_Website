@@ -39,6 +39,17 @@ class HomeSummaryTests(TestCase):
         })
         self.assertContains(response, 'Budżet, wydatki, przychody i raporty.')
 
+    @override_settings(HOME_ASSISTANT_URL='https://ha.example.org/dashboard/dom')
+    def test_home_assistant_link_only_for_signed_in_users(self):
+        self.assertContains(self.client.get('/'), 'href="https://ha.example.org/dashboard/dom"')
+        self.client.logout()
+        self.assertNotContains(self.client.get('/'), 'ha.example.org')
+
+    def test_home_without_home_assistant_link(self):
+        for url in ('', 'javascript:alert(1)'):
+            with self.subTest(url=url), self.settings(HOME_ASSISTANT_URL=url):
+                self.assertNotContains(self.client.get('/'), 'Home Assistant')
+
     def test_anonymous_home_has_no_summary(self):
         self.client.logout()
         response = self.client.get('/')

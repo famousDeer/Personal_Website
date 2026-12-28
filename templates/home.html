@@ -36,6 +36,12 @@
 
 <h2 class="u-section-title mb-3">Na dziś</h2>
 <div class="home-overview">
+    {% if home_assistant_url %}
+    <article class="home-summary u-card">
+        <h3><a href="{{ home_assistant_url }}" referrerpolicy="no-referrer"><i class="bi bi-house-gear" aria-hidden="true"></i>Home Assistant</a></h3>
+        <p>Otwórz panel sterowania domem.</p>
+    </article>
+    {% endif %}
     <article class="home-summary u-card">
         <h3><a href="{% url 'cooking:pantry' %}"><i class="bi bi-basket" aria-hidden="true"></i>Spiżarnia</a></h3>
         {% if summary.cooking.expiring %}

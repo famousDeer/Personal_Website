@@ -1,4 +1,14 @@
-# Pralka i zmywarka w Home Assistant
+# Home Assistant
+
+## Kafelek na stronie głównej
+
+Ustaw w konfiguracji strony `HOME_ASSISTANT_URL` na adres panelu otwierany
+w przeglądarce, np. `https://ha.example.org/dashboard/dom`. Użyj adresu bez
+hasła i tokenu. Po ponownym utworzeniu kontenera `web` link zobaczą wszyscy
+zalogowani domownicy. Panel otwiera się w tej samej karcie i wymaga własnej
+sesji Home Assistanta. Pusta wartość ukrywa kafelek.
+
+## Pralka i zmywarka w Home Assistant
 
 Gniazdka Meross MSS315 dostarczają pomiar mocy. Home Assistant co minutę odczytuje
 czujniki i wykrywa cykle. Po ich zakończeniu domowa strona wysyła Web Push na
