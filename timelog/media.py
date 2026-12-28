@@ -32,6 +32,9 @@ SERVICES = (
 )
 
 
+MEDIA_NAMES = {'Granie', 'TV – inne', *(name for name, _ in SERVICES)}
+
+
 def provider(app):
     app = app.strip().lower()
     for name, aliases in SERVICES:
@@ -41,7 +44,7 @@ def provider(app):
 
 
 def activity(data):
-    if data['game'] == 'on':
+    if data['game'] == 'on' and data['xbox'] != 'off':
         return 'Granie'
     if data['home'] != 'home' or data['tv'] != 'on':
         return None
@@ -63,8 +66,13 @@ def record(user_id, data):
     key = f'timelog-media-{user.pk}'
     previous = cache.get(key)
     name = activity(data)
-    if name and Entry.objects.filter(user=user, end__isnull=True).exists():
+    running = Entry.objects.filter(user=user, end__isnull=True).select_related('category').first()
+    if running and (running.source != Entry.TIMER or running.category.name not in MEDIA_NAMES
+                    or running.category.name == name or (name != 'Granie' and data['cast'] != 'playing')):
         name = None
+    if previous and name and previous.get('blocked') == name:
+        cache.set(key, {'at': now, 'name': None, 'blocked': name, 'data': data}, 100)
+        return
     sample = {'at': now, 'name': name, 'data': data}
 
     def save():
@@ -75,6 +83,8 @@ def record(user_id, data):
         return
     start = previous['at']
     if not datetime.timedelta(0) < now - start <= datetime.timedelta(seconds=75):
+        return
+    if running and (running.start >= start or previous.get('id')):
         return
     # Nawet krótki ręczny wpis między próbkami rozdziela sesje.
     if Entry.objects.filter(user=user, start__lt=now, end__gt=start).exists():
@@ -96,6 +106,9 @@ def record(user_id, data):
         })
     if category.is_archived:
         return
+    if running:
+        running.end = start
+        running.save(update_fields=['end'])
     entry = Entry.objects.create(
         user=user, category=category, start=start, end=now, source=Entry.TIMER,
         external_id=f'ha:{int(start.timestamp())}', note='Home Assistant · ' + (

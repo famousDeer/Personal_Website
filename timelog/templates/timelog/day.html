@@ -27,7 +27,7 @@ pasek doby, wpisy i luki do uzupełnienia, sumy kategorii.
 {% if is_today %}
 <section class="u-card u-card-pad mb-4" aria-labelledby="now-title">
     <h2 class="visually-hidden" id="now-title">Teraz</h2>
-    <div class="tl-now mb-3" {% if running %}style="--tl-color: var(--cat-{{ running.category.color }})"{% endif %}>
+    <div class="tl-now mb-3" data-tl-state="{% url 'timelog:bubble' %}?compact=1" data-tl-category="{{ running.category_id|default:''|unlocalize }}" {% if running %}style="--tl-color: var(--cat-{{ running.category.color }})"{% endif %}>
         <span class="tl-now-icon"><i class="bi {% if running %}{{ running.category.icon }}{% else %}bi-pause-fill{% endif %}" aria-hidden="true"></i></span>
         <div class="tl-now-body">
             {% if running %}

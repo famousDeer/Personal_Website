@@ -118,6 +118,8 @@ klucza Skrótów. Po sprawdzeniu konfiguracji uruchom ponownie HA.
 Co 30 sekund HA wysyła stan profilu i odtwarzaczy. Gra ma pierwszeństwo.
 Telewizja wymaga obecności w domu i włączonego TV. Cast rozpoznaje odtwarzanie,
 a przy braku aktywnej sesji Cast rozpoznana aplikacja natywna pozwala jedynie
-oszacować czas (w tym przeglądanie katalogu). Pauza, brak danych i ręczny
-stoper przerywają naliczanie. Wpisy są widoczne na osi dnia po odświeżeniu.
+oszacować czas (w tym przeglądanie katalogu). Pauza i brak danych przerywają naliczanie. Dwa zgodne odczyty gry lub
+odtwarzania Cast mogą przełączyć ręczny stoper innej kategorii multimediów.
+Pozostałe czynności zachowują pierwszeństwo. Widok stopera aktualizuje się
+co 20 s. Stop wstrzymuje automatyczną sesję do zmiany sygnału.
 Wyłącz automatyzację „Czas – Xbox i telewizor”, aby wstrzymać wysyłanie.

@@ -5,6 +5,29 @@ document.addEventListener('change', (event) => {
     input.form.style.setProperty('--tl-color', 'var(--cat-' + input.value + ')');
 });
 
+// Zmiana aktywności z HA lub telefonu, także gdy poprzednio stoper stał.
+(function () {
+    const panel = document.querySelector('[data-tl-state]');
+    if (!panel) return;
+    const since = panel.querySelector('[data-tl-since]')?.dataset.tlSince;
+    let editing = false;
+    document.getElementById('add-category')?.form.addEventListener('input', () => { editing = true; });
+    async function refresh() {
+        if (document.hidden || editing || !navigator.onLine) return;
+        try {
+            const response = await fetch(panel.dataset.tlState, {cache: 'no-store'});
+            if (!response.ok) return;
+            const {running} = await response.json();
+            if (!editing && (String(running?.category ?? '') !== panel.dataset.tlCategory ||
+                    (running && Date.parse(running.since) !== Date.parse(since)))) {
+                location.reload();
+            }
+        } catch { /* Sprawdzimy ponownie po odzyskaniu połączenia. */ }
+    }
+    setInterval(refresh, 20000);
+    document.addEventListener('visibilitychange', refresh);
+})();
+
 // Harmonogram: licznik biegnącego stopera ([data-tl-since] = początek w ISO).
 (function () {
     const counters = document.querySelectorAll('[data-tl-since]');

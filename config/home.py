@@ -111,6 +111,8 @@ def _sport(user, today):
 def _timelog(user, today):
     data = timelog_services.day_data(user, today)
     running = next((entry for entry in reversed(data['entries']) if entry.end is None), None)
+    if not running:
+        running = timelog_services.active_media(user)
     waste = sum(seconds for category, seconds in data['totals'] if category.value == Category.WASTE)
     if not running and waste < 60:
         return None

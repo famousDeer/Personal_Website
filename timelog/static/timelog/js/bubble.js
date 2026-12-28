@@ -259,5 +259,8 @@
 
     lift();
     load();
+    setInterval(function () {
+        if (!document.hidden && !open && navigator.onLine) { load(); }
+    }, 20000);
     setInterval(tick, 1000);
 })();

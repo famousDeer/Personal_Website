@@ -9,6 +9,7 @@ import unicodedata
 from collections import defaultdict
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -81,9 +82,21 @@ def find_category(user, name_or_id):
 
 # --- Stoper ---------------------------------------------------------------
 
+def active_media(user):
+    """Domknięty do ostatniej próbki wpis HA pokazujemy jako aktywny tylko przez 75 s."""
+    sample = cache.get(f'timelog-media-{user.pk}')
+    if not sample or not sample.get('id') or now() - sample['at'] > datetime.timedelta(seconds=75):
+        return None
+    return Entry.objects.select_related('category').filter(
+        user=user, pk=sample['id'], end=sample['at'], source=Entry.TIMER,
+        external_id__startswith='ha:', category__is_archived=False,
+    ).first()
+
+
 def running_entry(user):
     return (Entry.objects.filter(user=user, end__isnull=True)
-            .select_related('category', 'interrupted__category').order_by('-start').first())
+            .select_related('category', 'interrupted__category').order_by('-start').first()
+            or active_media(user))
 
 
 def resume_target(entry, at=None):
@@ -120,6 +133,8 @@ def start_timer(user, category, *, source=Entry.TIMER, at=None, note=''):
     current = running[0] if running else None
     if current and current.category_id == category.pk:
         return current
+    if not current:
+        cache.delete(f'timelog-media-{user.pk}')
     if current and at - current.start < MISCLICK and not category.is_interruption:
         current.category = category
         current.note = note or current.note
@@ -150,7 +165,11 @@ def stop_timer(user, at=None, *, resume=False):
     for entry in running:
         _close(entry, at)
     if stopped is None:
-        return None
+        stopped = active_media(user)
+        if stopped:
+            stopped.resumed = None
+            cache.set(f'timelog-media-{user.pk}', {'blocked': stopped.category.name, 'name': None}, 100)
+        return stopped
     stopped.resumed = None
     if previous is not None:
         if at - stopped.start < MISCLICK and previous.end == stopped.start:
